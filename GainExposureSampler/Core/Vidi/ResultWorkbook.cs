@@ -27,7 +27,7 @@ namespace GainExposureSampler.Core.Vidi
         const string Ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
         // 单元格样式索引（与 styles.xml 中的 cellXfs 顺序一一对应）
-        const int StDefault = 0, StHeader = 1, StPercent = 2, StRecommend = 3, StGood = 4, StBad = 5, StMuted = 6, StRecRow = 7, StRecRowPercent = 8;
+        const int StDefault = 0, StHeader = 1, StPercent = 2, StRecommend = 3, StGood = 4, StBad = 5, StMuted = 6, StRecRow = 7, StRecRowPercent = 8, StNgRow = 9, StNgRowBad = 10;
 
         sealed class Cell
         {
@@ -99,8 +99,8 @@ namespace GainExposureSampler.Core.Vidi
         {
             Sheet sh = new Sheet { Name = "表1-图片识别结果清单", Widths = new double[] { 6, 42, 12, 14, 28, 12, 46, 10 }, FreezeRows = 1 };
             sh.Rows.Add(new List<Cell> {
-                S("序号", StHeader), S("图片名字", StHeader), S("增益dB", StHeader), S("曝光μs", StHeader),
-                S("识别结果", StHeader), S("是否正确", StHeader), S("判定说明", StHeader), S("耗时ms", StHeader) });
+                S("序号", StHeader), S("文件名", StHeader), S("增益值", StHeader), S("曝光值", StHeader),
+                S("模型识别结果", StHeader), S("OK/NG", StHeader), S("分析评价", StHeader), S("耗时(ms)", StHeader) });
             foreach (RecognitionRecord r in records)
             {
                 int outcomeStyle = r.Outcome == RecognitionOutcome.Correct ? StGood
@@ -119,8 +119,8 @@ namespace GainExposureSampler.Core.Vidi
             sh.Rows.Add(new List<Cell> { S("推荐结论", StHeader), S(s.RecommendationText, StRecommend) });
             sh.Rows.Add(new List<Cell>());
             sh.Rows.Add(new List<Cell> {
-                S("增益dB", StHeader), S("曝光μs", StHeader), S("图片数", StHeader), S("正确数", StHeader), S("错误数", StHeader),
-                S("读取失败数", StHeader), S("正确率", StHeader), S("平均耗时ms", StHeader), S("备注", StHeader) });
+                S("增益值", StHeader), S("曝光值", StHeader), S("图片数", StHeader), S("正确数", StHeader), S("错误数", StHeader),
+                S("读取失败数", StHeader), S("正确率", StHeader), S("平均耗时(ms)", StHeader), S("备注", StHeader) });
             foreach (ComboStat c in s.Combos)
             {
                 int st = c.Recommended ? StRecRow : StDefault;
@@ -228,16 +228,17 @@ namespace GainExposureSampler.Core.Vidi
               .Append("<font><sz val=\"10\"/><color rgb=\"FF9C0006\"/><name val=\"微软雅黑\"/></font>")
               .Append("<font><sz val=\"10\"/><color rgb=\"FF7F7F7F\"/><name val=\"微软雅黑\"/></font>")
               .Append("</fonts>");
-            // 填充：0 无 / 1 gray125（规范要求）/ 2 表头深蓝 / 3 推荐行浅绿
-            sb.Append("<fills count=\"4\">")
+            // 填充：0 无 / 1 gray125（规范要求）/ 2 表头深蓝 / 3 推荐行浅绿 / 4 NG 行淡红
+            sb.Append("<fills count=\"5\">")
               .Append("<fill><patternFill patternType=\"none\"/></fill>")
               .Append("<fill><patternFill patternType=\"gray125\"/></fill>")
               .Append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF1F4E79\"/><bgColor indexed=\"64\"/></patternFill></fill>")
               .Append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFE2EFDA\"/><bgColor indexed=\"64\"/></patternFill></fill>")
+              .Append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFDE9E9\"/><bgColor indexed=\"64\"/></patternFill></fill>")
               .Append("</fills>");
             sb.Append("<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>");
             sb.Append("<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
-            sb.Append("<cellXfs count=\"9\">")
+            sb.Append("<cellXfs count=\"11\">")
               .Append("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>")                                                                                       // 0
               .Append("<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>") // 1
               .Append("<xf numFmtId=\"10\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>")                                             // 2
@@ -247,6 +248,8 @@ namespace GainExposureSampler.Core.Vidi
               .Append("<xf numFmtId=\"0\" fontId=\"5\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/>")                                                     // 6
               .Append("<xf numFmtId=\"0\" fontId=\"3\" fillId=\"3\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\"/>")                                     // 7
               .Append("<xf numFmtId=\"10\" fontId=\"3\" fillId=\"3\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\"/>")            // 8
+              .Append("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"4\" borderId=\"0\" xfId=\"0\" applyFill=\"1\"/>")                                                     // 9 NG 行淡红
+              .Append("<xf numFmtId=\"0\" fontId=\"4\" fillId=\"4\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\"/>")                                     // 10 NG 行淡红 + 红字
               .Append("</cellXfs>");
             sb.Append("<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>");
             sb.Append("</styleSheet>");

@@ -45,10 +45,10 @@ namespace GainExposureSampler.UI
 
         // ===== 控件：参数 =====
         UITextBox m_txtMinExp, m_txtMaxExp, m_txtStepExp, m_txtMinGain, m_txtMaxGain, m_txtStepGain;
-        UITextBox m_txtInterval, m_txtSettle, m_txtTimeout, m_txtCount, m_txtDisk, m_txtTaskName, m_txtJpegQuality;
+        UITextBox m_txtInterval, m_txtSettle, m_txtTimeout, m_txtCount, m_txtDisk, m_txtTaskName, m_txtJpegQuality, m_txtCustomSaveDir;
         UIComboBox m_cmbFormat, m_cmbTrigger, m_cmbOrder, m_cmbChannel, m_cmbSoftChannel;
         UICheckBox m_chkActualName;
-        UIButton m_btnSaveConfig, m_btnSingle, m_btnStart, m_btnStop, m_btnOpenSaveDir;
+        UIButton m_btnSaveConfig, m_btnSingle, m_btnStart, m_btnStop, m_btnOpenSaveDir, m_btnOpenCustomSaveDir;
         UILabel m_labPlan, m_labExpRange, m_labGainRange, m_labSavePath;
 
         // ===== 控件：持续软触发（② 面板内独立标签页，与采样任务互斥）=====
@@ -327,8 +327,18 @@ namespace GainExposureSampler.UI
             };
             host.Controls.Add(m_chkActualName);
 
-            // 第 12 行：操作按钮组（4 个等宽按钮，占满整行）
+            // 第 12 行：自定义存图路径 / 打开存图路径
             y = 12 + 12 * RowH;
+            host.Controls.Add(new UILabel { Text = "自定义存图路径", Location = new Point(colA, y + 5), Size = new Size(92, 24), TextAlign = ContentAlignment.MiddleLeft });
+            m_txtCustomSaveDir = new UITextBox { Name = "m_txtCustomSaveDir", Location = new Point(colA + 92, y), Size = new Size(320, 29), Text = AppPaths.Info.ImageDirectory };
+            host.Controls.Add(m_txtCustomSaveDir);
+            m_btnOpenCustomSaveDir = NewButton("m_btnOpenCustomSaveDir", "打开存图路径", colA + 420, y, 130);
+            m_btnOpenCustomSaveDir.FillColor = Color.FromArgb(120, 125, 132);
+            m_btnOpenCustomSaveDir.Click += (s, e) => OpenCustomSaveDir();
+            host.Controls.Add(m_btnOpenCustomSaveDir);
+
+            // 第 13 行：操作按钮组（4 个等宽按钮，占满整行）
+            y = 12 + 13 * RowH;
             m_btnSaveConfig = NewButton("m_btnSaveConfig", "保存配置", colA, y, 140);
             m_btnSaveConfig.Click += (s, e) => SaveConfigFromUi();
             m_btnSingle = NewButton("m_btnSingle", "单张试拍", colA + 148, y, 140);
@@ -345,8 +355,8 @@ namespace GainExposureSampler.UI
             host.Controls.Add(m_btnStart);
             host.Controls.Add(m_btnStop);
 
-            // 第 13 行：计划张数提示
-            m_labPlan = new UILabel { Name = "m_labPlan", Location = new Point(colA, 12 + 13 * RowH), Size = new Size(590, 24), ForeColor = Color.DodgerBlue, Text = "计划张数：-" };
+            // 第 14 行：计划张数提示
+            m_labPlan = new UILabel { Name = "m_labPlan", Location = new Point(colA, 12 + 14 * RowH), Size = new Size(590, 24), ForeColor = Color.DodgerBlue, Text = "计划张数：-" };
             host.Controls.Add(m_labPlan);
 
             // 持续软触发的曝光/增益与采样任务曝光下限/增益下限双向同步
@@ -373,7 +383,7 @@ namespace GainExposureSampler.UI
             // ===== 存图路径 =====
             host.Controls.Add(new UILabel
             {
-                Text = "存图路径",
+                Text = "默认存图路径",
                 Location = new Point(colA, 12 + 0 * RowH + 5),
                 Size = new Size(labelW, 24),
                 Font = new Font("微软雅黑", 10.5F, FontStyle.Bold),
@@ -398,7 +408,7 @@ namespace GainExposureSampler.UI
 
             // 打开存图路径：独立一行
             y = 12 + 3 * RowH;
-            m_btnOpenSaveDir = NewButton("m_btnOpenSaveDir", "打开存图路径", colA, y, 130);
+            m_btnOpenSaveDir = NewButton("m_btnOpenSaveDir", "打开默认存图路径", colA, y, 130);
             m_btnOpenSaveDir.FillColor = Color.FromArgb(120, 125, 132);
             m_btnOpenSaveDir.Click += (s, e) => OpenSaveDir();
             host.Controls.Add(m_btnOpenSaveDir);
@@ -845,6 +855,7 @@ namespace GainExposureSampler.UI
             m_txtDisk.Text = m_config.MinFreeDiskMB.ToString();
             m_txtJpegQuality.Text = m_config.JpegQuality.ToString();
             m_labSavePath.Text = AppPaths.Info.ImageDirectory;
+            m_txtCustomSaveDir.Text = string.IsNullOrWhiteSpace(m_config.SavePath) ? AppPaths.Info.ImageDirectory : m_config.SavePath;
             m_txtTaskName.Text = m_config.TaskName;
             m_cmbFormat.SelectedIndex = (int)m_config.ImageFormat;
             m_cmbTrigger.SelectedIndex = string.Equals(m_config.TriggerMode, "Continuous", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
@@ -885,8 +896,9 @@ namespace GainExposureSampler.UI
             if (i < 50 || i > 99) { message = "JPEG 质量须在 50~99 之间"; return false; }
             c.JpegQuality = i;
 
-            // 存图路径已固定为受信任目录（运行资料\采样图片），不再从界面收集；
-            // SamplerConfig 构造时即持有该固定值。
+            // 自定义存图路径：为空/空白时回退到默认存图路径（运行资料\采样图片）
+            string customSave = (m_txtCustomSaveDir == null ? string.Empty : m_txtCustomSaveDir.Text).Trim();
+            c.SavePath = string.IsNullOrWhiteSpace(customSave) ? AppPaths.Info.ImageDirectory : customSave;
             c.TaskName = string.IsNullOrWhiteSpace(m_txtTaskName.Text) ? "采样任务" : m_txtTaskName.Text.Trim();
             c.ImageFormat = (OutputImageFormat)Math.Max(0, m_cmbFormat.SelectedIndex);
             c.TriggerMode = m_cmbTrigger.SelectedIndex == 1 ? "Continuous" : "Software";
@@ -1169,6 +1181,20 @@ namespace GainExposureSampler.UI
             string dir = (m_engine != null && Directory.Exists(m_engine.TaskDirectory))
                 ? m_engine.TaskDirectory
                 : AppPaths.Info.ImageDirectory;
+            OpenDir(dir);
+        }
+
+        /// <summary>打开「自定义存图路径」；为空时回退到默认存图路径。</summary>
+        void OpenCustomSaveDir()
+        {
+            string dir = string.IsNullOrWhiteSpace(m_txtCustomSaveDir == null ? string.Empty : m_txtCustomSaveDir.Text)
+                ? AppPaths.Info.ImageDirectory
+                : m_txtCustomSaveDir.Text.Trim();
+            OpenDir(dir);
+        }
+
+        void OpenDir(string dir)
+        {
             try
             {
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);

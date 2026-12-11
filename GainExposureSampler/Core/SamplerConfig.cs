@@ -108,8 +108,8 @@ namespace GainExposureSampler.Core
                     SamplerConfig c = Sunny.UI.Json.DeserializeFromFile<SamplerConfig>(ConfigFilePath, Encoding.UTF8);
                     if (c != null)
                     {
-                        // 存图路径已固定：无论旧配置文件里写了什么路径，一律覆盖为受信任目录
-                        c.SavePath = AppPaths.Info.ImageDirectory;
+                        // 自定义存图路径：为空时回退到默认存图路径
+                        if (string.IsNullOrWhiteSpace(c.SavePath)) c.SavePath = AppPaths.Info.ImageDirectory;
                         return c;
                     }
                 }

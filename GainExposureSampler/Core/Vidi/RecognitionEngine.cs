@@ -71,19 +71,10 @@ namespace GainExposureSampler.Core.Vidi
         /// <summary>单张总耗时</summary>
         public long TotalMs { get { return LoadMs + ProcessMs; } }
 
-        /// <summary>「是否正确」列文本</summary>
+        /// <summary>结论列文本：OK=读出且通过校验，NG=其余（错误/读取失败/处理异常）</summary>
         public string OutcomeText
         {
-            get
-            {
-                switch (Outcome)
-                {
-                    case RecognitionOutcome.Correct: return "是";
-                    case RecognitionOutcome.Wrong: return "否";
-                    case RecognitionOutcome.ReadFailed: return "读取失败";
-                    default: return "处理异常";
-                }
-            }
+            get { return Outcome == RecognitionOutcome.Correct ? "OK" : "NG"; }
         }
     }
 

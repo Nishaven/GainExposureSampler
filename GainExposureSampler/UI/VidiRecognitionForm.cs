@@ -66,6 +66,7 @@ namespace GainExposureSampler.UI
         static readonly Color CBad = Color.Firebrick;
         static readonly Color CMuted = Color.Gray;
         static readonly Color CRecBack = Color.FromArgb(226, 239, 218);
+        static readonly Color CNgBack = Color.FromArgb(255, 228, 228);
 
         #endregion
 
@@ -222,31 +223,48 @@ namespace GainExposureSampler.UI
             TabPage page1 = new TabPage("表1 图片识别结果清单");
             m_grid1 = NewGrid("m_grid1");
             m_grid1.AddColumn("Index", "序号", 60, DataGridViewContentAlignment.MiddleCenter, true);
-            m_grid1.AddColumn("FileName", "图片名字", 200, DataGridViewContentAlignment.MiddleLeft, false);
-            m_grid1.AddColumn("Gain", "增益dB", 90, DataGridViewContentAlignment.MiddleRight, true);
-            m_grid1.AddColumn("Exposure", "曝光μs", 100, DataGridViewContentAlignment.MiddleRight, true);
-            m_grid1.AddColumn("ReadText", "识别结果", 220, DataGridViewContentAlignment.MiddleLeft, true);
-            m_grid1.AddColumn("OutcomeText", "是否正确", 90, DataGridViewContentAlignment.MiddleCenter, true);
-            m_grid1.AddColumn("Reason", "判定说明", 260, DataGridViewContentAlignment.MiddleLeft, false);
-            m_grid1.AddColumn("TotalMs", "耗时ms", 90, DataGridViewContentAlignment.MiddleRight, true);
-            // 网格级均分：序号固定，其余列等权填满，避免重叠/拥挤
+            m_grid1.AddColumn("FileName", "文件名", 200, DataGridViewContentAlignment.MiddleLeft, false);
+            m_grid1.AddColumn("Gain", "增益值", 90, DataGridViewContentAlignment.MiddleRight, true);
+            m_grid1.AddColumn("Exposure", "曝光值", 100, DataGridViewContentAlignment.MiddleRight, true);
+            m_grid1.AddColumn("ReadText", "模型识别结果", 220, DataGridViewContentAlignment.MiddleLeft, true);
+            m_grid1.AddColumn("OutcomeText", "OK/NG", 90, DataGridViewContentAlignment.MiddleCenter, true);
+            m_grid1.AddColumn("Reason", "分析评价", 260, DataGridViewContentAlignment.MiddleLeft, false);
+            m_grid1.AddColumn("TotalMs", "耗时(ms)", 90, DataGridViewContentAlignment.MiddleRight, true);
+            // 表头汉化：AddColumn 第二参数是数据属性名而非表头，须显式设置 HeaderText
+            m_grid1.Columns["Index"].HeaderText = "序号";
+            m_grid1.Columns["FileName"].HeaderText = "文件名";
+            m_grid1.Columns["Gain"].HeaderText = "增益值";
+            m_grid1.Columns["Exposure"].HeaderText = "曝光值";
+            m_grid1.Columns["ReadText"].HeaderText = "模型识别结果";
+            m_grid1.Columns["OutcomeText"].HeaderText = "OK/NG";
+            m_grid1.Columns["Reason"].HeaderText = "分析评价";
+            m_grid1.Columns["TotalMs"].HeaderText = "耗时(ms)";
+            // 字符宽度 → 固定像素（每字符约 15px，全量削减 40% 向上取整）：FileName/ReadText 18、增益/曝光/结论 6、耗时 5；分析评价占余量
             m_grid1.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             m_grid1.Columns["Index"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
-            m_grid1.Columns["Index"].Width = 64;
-            foreach (DataGridViewColumn col in m_grid1.Columns)
-            {
-                if (col.Name == "Index") continue;
-                col.FillWeight = 100;
-                col.MinimumWidth = 70;
-            }
+            m_grid1.Columns["Index"].Width = 50;
+            m_grid1.Columns["FileName"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            m_grid1.Columns["FileName"].Width = 270;
+            m_grid1.Columns["Gain"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            m_grid1.Columns["Gain"].Width = 90;
+            m_grid1.Columns["Exposure"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            m_grid1.Columns["Exposure"].Width = 90;
+            m_grid1.Columns["ReadText"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            m_grid1.Columns["ReadText"].Width = 270;
+            m_grid1.Columns["OutcomeText"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            m_grid1.Columns["OutcomeText"].Width = 90;
+            m_grid1.Columns["TotalMs"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            m_grid1.Columns["TotalMs"].Width = 80;
+            m_grid1.Columns["Reason"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            m_grid1.Columns["Reason"].FillWeight = 100;
             m_grid1.RowTemplate.Height = 32;
             page1.Controls.Add(m_grid1);
 
             // ---- 表2：增益×曝光统计与推荐 ----
             TabPage page2 = new TabPage("表2 增益×曝光统计与推荐");
             m_grid2 = NewGrid("m_grid2");
-            m_grid2.AddColumn("Gain", "增益dB", 100, DataGridViewContentAlignment.MiddleRight, true);
-            m_grid2.AddColumn("Exposure", "曝光μs", 110, DataGridViewContentAlignment.MiddleRight, true);
+            m_grid2.AddColumn("Gain", "增益值", 100, DataGridViewContentAlignment.MiddleRight, true);
+            m_grid2.AddColumn("Exposure", "曝光值", 110, DataGridViewContentAlignment.MiddleRight, true);
             m_grid2.AddColumn("Total", "图片数", 90, DataGridViewContentAlignment.MiddleCenter, true);
             m_grid2.AddColumn("Correct", "正确数", 90, DataGridViewContentAlignment.MiddleCenter, true);
             m_grid2.AddColumn("Wrong", "错误数", 90, DataGridViewContentAlignment.MiddleCenter, true);
@@ -254,6 +272,16 @@ namespace GainExposureSampler.UI
             m_grid2.AddColumn("Rate", "正确率", 100, DataGridViewContentAlignment.MiddleCenter, true);
             m_grid2.AddColumn("AvgMs", "平均耗时ms", 110, DataGridViewContentAlignment.MiddleRight, true);
             m_grid2.AddColumn("Note", "备注", 200, DataGridViewContentAlignment.MiddleLeft, true);
+            // 表头汉化：显式设置 HeaderText
+            m_grid2.Columns["Gain"].HeaderText = "增益值";
+            m_grid2.Columns["Exposure"].HeaderText = "曝光值";
+            m_grid2.Columns["Total"].HeaderText = "图片数";
+            m_grid2.Columns["Correct"].HeaderText = "正确数";
+            m_grid2.Columns["Wrong"].HeaderText = "错误数";
+            m_grid2.Columns["ReadFail"].HeaderText = "读取失败数";
+            m_grid2.Columns["Rate"].HeaderText = "正确率";
+            m_grid2.Columns["AvgMs"].HeaderText = "平均耗时(ms)";
+            m_grid2.Columns["Note"].HeaderText = "备注";
             m_grid2.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             m_grid2.Columns["Note"].FillWeight = 140;
             foreach (DataGridViewColumn col in m_grid2.Columns)
@@ -281,6 +309,8 @@ namespace GainExposureSampler.UI
             m_grid3 = NewGrid("m_grid3");
             m_grid3.AddColumn("Key", "项目", 240, DataGridViewContentAlignment.MiddleLeft, true);
             m_grid3.AddColumn("Value", "值", 700, DataGridViewContentAlignment.MiddleLeft, false);
+            m_grid3.Columns["Key"].HeaderText = "项目";
+            m_grid3.Columns["Value"].HeaderText = "值";
             m_grid3.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             m_grid3.Columns["Key"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
             m_grid3.Columns["Key"].Width = 240;
@@ -342,8 +372,11 @@ namespace GainExposureSampler.UI
 
             m_grid0 = NewGrid("m_grid0");
             m_grid0.AddColumn("Index", "序号", 64, DataGridViewContentAlignment.MiddleCenter, true);
-            m_grid0.AddColumn("ReadText", "识别文本（VIN码）", 220, DataGridViewContentAlignment.MiddleLeft, false);
-            m_grid0.AddColumn("Outcome", "识别结论", 90, DataGridViewContentAlignment.MiddleCenter, true);
+            m_grid0.AddColumn("ReadText", "模型识别结果", 220, DataGridViewContentAlignment.MiddleLeft, false);
+            m_grid0.AddColumn("Outcome", "OK/NG", 90, DataGridViewContentAlignment.MiddleCenter, true);
+            m_grid0.Columns["Index"].HeaderText = "序号";
+            m_grid0.Columns["ReadText"].HeaderText = "模型识别结果";
+            m_grid0.Columns["Outcome"].HeaderText = "OK/NG";
             m_grid0.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             m_grid0.Columns["Index"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
             m_grid0.Columns["Index"].Width = 64;
@@ -786,11 +819,9 @@ namespace GainExposureSampler.UI
                 {
                     m_shown.Add(r);
                     int idx = m_grid1.AddRow(Grid1Row(r));
-                    if (idx >= 0 && idx < m_grid1.Rows.Count)
-                        m_grid1.Rows[idx].DefaultCellStyle.ForeColor = OutcomeColor(r.Outcome);
+                    StyleResultRow(m_grid1, idx, r);
                     int idx0 = m_grid0.AddRow(Grid0Row(r));
-                    if (idx0 >= 0 && idx0 < m_grid0.Rows.Count)
-                        m_grid0.Rows[idx0].DefaultCellStyle.ForeColor = OutcomeColor(r.Outcome);
+                    StyleResultRow(m_grid0, idx0, r);
                 }
                 if (m_engine != null && m_engine.IsRunning) RenderLiveCombos();
             }
@@ -828,6 +859,15 @@ namespace GainExposureSampler.UI
         static Color OutcomeColor(RecognitionOutcome o)
         {
             return o == RecognitionOutcome.Correct ? CGood : o == RecognitionOutcome.Wrong ? CBad : CMuted;
+        }
+
+        /// <summary>结果行着色：前景按结论取色，NG（非 Correct）整行淡红底色。</summary>
+        static void StyleResultRow(DataGridView grid, int idx, RecognitionRecord r)
+        {
+            if (idx < 0 || idx >= grid.Rows.Count) return;
+            grid.Rows[idx].DefaultCellStyle.ForeColor = OutcomeColor(r.Outcome);
+            if (r.Outcome != RecognitionOutcome.Correct)
+                grid.Rows[idx].DefaultCellStyle.BackColor = CNgBack;
         }
 
         string LiveSummary(int done)
@@ -912,9 +952,9 @@ namespace GainExposureSampler.UI
                 foreach (RecognitionRecord r in m_shown)
                 {
                     int idx = m_grid1.AddRow(Grid1Row(r));
-                    if (idx >= 0 && idx < m_grid1.Rows.Count) m_grid1.Rows[idx].DefaultCellStyle.ForeColor = OutcomeColor(r.Outcome);
+                    StyleResultRow(m_grid1, idx, r);
                     int idx0 = m_grid0.AddRow(Grid0Row(r));
-                    if (idx0 >= 0 && idx0 < m_grid0.Rows.Count) m_grid0.Rows[idx0].DefaultCellStyle.ForeColor = OutcomeColor(r.Outcome);
+                    StyleResultRow(m_grid0, idx0, r);
                 }
             }
             FillGrid2(s.Combos);
