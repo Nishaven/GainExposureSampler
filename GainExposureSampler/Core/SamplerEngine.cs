@@ -346,6 +346,10 @@ namespace GainExposureSampler.Core
                 }
 
                 string fileName = BuildFileName(gain, exposure, frame);
+                // 2026-12-10：图像通道选择——非「彩色原样」时文件名追加通道后缀（_Gray/_R/_G/_B）
+                ImageChannelMode channel = ImageChannelModeText.FromIndex(m_config.ImageChannelIndex);
+                fileName = AddChannelSuffix(fileName, channel);
+                string channelNote = channel == ImageChannelMode.Color ? string.Empty : ImageChannelModeText.Note(channel);
                 // 2026-12-07 起存图路径固定为受信任目录（运行资料\采样图片\任务子目录），
                 // 直接落盘，不再走「先写中转再移动」——自定义路径功能已删除，
                 // 也就不存在安全软件拦截目标目录导致移动失败的问题。
@@ -355,7 +359,7 @@ namespace GainExposureSampler.Core
                 string saveMsg;
                 string savedPath;
                 bool saved = m_device.SaveFrameRobust(frame, targetPath, m_config.ImageFormat, m_config.JpegQuality,
-                                                      out savedPath, out saveMsg);
+                                                      channel, out savedPath, out saveMsg);
                 if (saved)
                 {
                     targetPath = savedPath;
@@ -371,7 +375,7 @@ namespace GainExposureSampler.Core
                 if (saved)
                 {
                     Interlocked.Increment(ref m_ok);
-                    WriteRow(gain, exposure, fileName, grabMs, bytes, pixel, "成功", string.Empty);
+                    WriteRow(gain, exposure, fileName, grabMs, bytes, pixel, "成功", channelNote);
                     Log.Info(string.Format("[{0}/{1}] 增益 {2} dB / 曝光 {3} μs → {4}（{5:0.#} KB，取图 {6} ms）",
                         m_done, m_total, Num(GainActual(gain)), Num(ExposureActual(exposure)), fileName,
                         bytes / 1024.0, grabMs));
@@ -379,7 +383,7 @@ namespace GainExposureSampler.Core
                 else
                 {
                     Interlocked.Increment(ref m_fail);
-                    WriteRow(gain, exposure, fileName, grabMs, 0, pixel, "失败", saveMsg);
+                    WriteRow(gain, exposure, fileName, grabMs, 0, pixel, "失败", ChannelFailNote(saveMsg, channelNote));
                     Log.Warn(string.Format("[{0}/{1}] 存图失败：{2}", m_done, m_total, saveMsg));
                 }
 
@@ -442,6 +446,22 @@ namespace GainExposureSampler.Core
             string s = v.ToString("0.###", CultureInfo.InvariantCulture);
             // 小数点用 _ 代替，避免与扩展名分隔混淆（也兼容部分工具解析）
             return s.Replace('.', '_').Trim();
+        }
+
+        /// <summary>在扩展名前插入通道后缀（_Gray/_R/_G/_B），彩色原样不追加</summary>
+        static string AddChannelSuffix(string fileName, ImageChannelMode channel)
+        {
+            string suffix = ImageChannelModeText.Suffix(channel);
+            if (string.IsNullOrEmpty(suffix)) return fileName;
+            string ext = Path.GetExtension(fileName);
+            return fileName.Substring(0, fileName.Length - ext.Length) + suffix + ext;
+        }
+
+        /// <summary>失败说明拼接通道信息，便于排查「哪个通道出的问题」</summary>
+        static string ChannelFailNote(string failMsg, string channelNote)
+        {
+            if (string.IsNullOrEmpty(channelNote)) return failMsg;
+            return failMsg + "（通道：" + channelNote + "）";
         }
 
         static string Num(double v)
@@ -550,6 +570,7 @@ namespace GainExposureSampler.Core
                 sb.AppendLine("取图超时ms," + m_config.GrabTimeoutMs);
                 sb.AppendLine("遍历顺序," + (m_config.GainFirstOrder ? "增益外层" : "曝光外层"));
                 sb.AppendLine("触发方式," + m_config.TriggerMode);
+                sb.AppendLine("图像通道," + ImageChannelModeText.Note(ImageChannelModeText.FromIndex(m_config.ImageChannelIndex)));
                 sb.AppendLine("图片格式," + m_config.ImageFormat);
                 sb.AppendLine("JPEG质量," + m_config.JpegQuality);
                 sb.AppendLine("保存根路径," + m_config.SavePath + "（已固定）");

@@ -7,6 +7,7 @@
 //       输出与控制台文本一致，同时写入运行资料\Log 日志。
 // ============================================================
 using GainExposureSampler.Core;
+using GainExposureSampler.Core.Vidi;
 using GainExposureSampler.Logging;
 using System;
 using System.Collections.Generic;
@@ -62,6 +63,12 @@ namespace GainExposureSampler.UI
                     return UiCheck();
                 case "--opendir":
                     return OpenDir(args);
+                case "--vintest":
+                    return VinTest();
+                case "--xlsxtest":
+                    return XlsxTest(args);
+                case "--recognize":
+                    return Recognize(args);
                 default:
                     Console.WriteLine("未知参数：" + mode);
                     PrintUsage();
@@ -87,6 +94,233 @@ namespace GainExposureSampler.UI
             bool ok = ShellOpen.OpenFolder(dir, out via, out lastError);
             Console.WriteLine(ok ? "[成功] 经由：" + via : "[失败] " + lastError);
             return ok ? 0 : 6;
+        }
+
+        // ---------------- VIN 校验自测 ----------------
+        /// <summary>
+        /// VIN 校验自测：用独立 ISO 3779 实现交叉验证移植算法并覆盖各失败分支。
+        /// 退出码：0 全部通过；7 存在失败项。
+        /// </summary>
+        static int VinTest()
+        {
+            Console.WriteLine("=== VIN 校验自测（独立 ISO 3779 实现 × 窗口内年份码 × 各失败分支）===");
+            List<string> lines;
+            try
+            {
+                lines = VinValidator.SelfTest();
+            }
+            catch (Exception ex)
+            {
+                // 分层打印，避免异常 ToString() 自身再抛出时丢失信息
+                Console.WriteLine("[异常] 类型：" + Safe(() => ex.GetType().FullName));
+                Console.WriteLine("[异常] 消息：" + Safe(() => ex.Message));
+                Console.WriteLine("[异常] 内部：" + Safe(() => ex.InnerException == null ? "(无)" : ex.InnerException.GetType().FullName + "：" + ex.InnerException.Message));
+                Console.WriteLine("[异常] 堆栈：" + Safe(() => ex.StackTrace));
+                Console.WriteLine("[异常] 目标：" + Safe(() => ex.TargetSite == null ? "(无)" : ex.TargetSite.DeclaringType.FullName + "." + ex.TargetSite.Name));
+                return 7;
+            }
+            foreach (string l in lines) Console.WriteLine(l);
+            // 以末行为准（前面可能带有信息性的「参考规则误判」清单）
+            return lines.Count > 0 && lines[lines.Count - 1].StartsWith("VINTTEST: PASS") ? 0 : 7;
+        }
+
+        static string Safe(Func<string> getter)
+        {
+            try { return getter(); }
+            catch (Exception ex) { return "<读取失败：" + ex.GetType().Name + ">"; }
+        }
+
+        // ---------------- xlsx 生成自测 ----------------
+        /// <summary>
+        /// 用合成数据生成一份三表 xlsx（不依赖相机与 ViDi），覆盖 正确/错误/读取失败/处理异常/未解析参数/
+        /// 推荐行 全部分支，供人工用 Excel 打开核对版式，或用脚本解析校验 XML 合法性。
+        /// 用法：--xlsxtest [输出路径]（默认 运行资料\识别结果\自测_识别结果三表.xlsx）。退出码：0 成功；9 写入失败。
+        /// </summary>
+        static int XlsxTest(string[] args)
+        {
+            string path = args.Length > 1 ? Path.GetFullPath(args[1])
+                : Path.Combine(AppPaths.EnsureRecognitionDirectories(), "自测_识别结果三表.xlsx");
+            Console.WriteLine("=== 识别结果 xlsx 生成自测（合成数据）===");
+            try
+            {
+                List<RecognitionRecord> records = new List<RecognitionRecord>();
+                Action<string, double?, double?, string, RecognitionOutcome, string> add = (name, g, e, text, oc, reason) =>
+                {
+                    RecognitionRecord r = new RecognitionRecord();
+                    r.Index = records.Count + 1; r.FileName = name; r.FilePath = name;
+                    r.Gain = g; r.Exposure = e; r.ParamSource = g.HasValue && e.HasValue ? "采样清单" : string.Empty;
+                    r.ReadText = text; r.Outcome = oc; r.Reason = reason;
+                    r.LoadMs = 15; r.ProcessMs = 30 + records.Count; r.StreamName = "V22-G_4";
+                    records.Add(r);
+                };
+                string ok17 = "LSGBB54U3N1123456";
+                add("26-12-07-10-00-01-20000us-10dB.bmp", 10.016, 20000, ok17, RecognitionOutcome.Correct, "校验通过（17 位 ISO 3779 加权校验位 + 年份码）");
+                add("26-12-07-10-00-03-20000us-10dB.bmp", 10.016, 20000, ok17, RecognitionOutcome.Correct, "校验通过（17 位 ISO 3779 加权校验位 + 年份码）");
+                add("26-12-07-10-00-05-40000us-10dB.bmp", 10.016, 40000, "LSGBB54U0N1123456", RecognitionOutcome.Wrong, "校验位错误（第 9 位应为 '3'，读出 '0'）");
+                add("26-12-07-10-00-07-40000us-10dB.bmp", 10.016, 40000, string.Empty, RecognitionOutcome.ReadFailed, "读取失败：无匹配");
+                add("26-12-07-10-00-09-40000us-17_986dB.bmp", 17.986, 40000, ok17, RecognitionOutcome.Correct, "校验通过（17 位 ISO 3779 加权校验位 + 年份码）");
+                add("26-12-07-10-00-11-40000us-17_986dB.bmp", 17.986, 40000, ok17, RecognitionOutcome.Correct, "校验通过（17 位 ISO 3779 加权校验位 + 年份码）");
+                add("26-12-07-10-00-13-60000us-17_986dB.bmp", 17.986, 60000, string.Empty, RecognitionOutcome.Error, "处理异常：Failed to create texture object");
+                add("26-12-07-10-00-15-60000us-17_986dB.bmp", 17.986, 60000, ok17, RecognitionOutcome.Correct, "校验通过（17 位 ISO 3779 加权校验位 + 年份码）");
+                add("手工拷入的图片.bmp", null, null, "LSGBB54U1P1123456", RecognitionOutcome.Correct, "校验通过（17 位 ISO 3779 加权校验位 + 年份码）");
+
+                RecognitionSummary s = new RecognitionSummary();
+                s.StartTime = DateTime.Now.AddSeconds(-3); s.EndTime = DateTime.Now;
+                s.Folder = Path.Combine(AppPaths.Info.ImageDirectory, "合成样例"); s.FolderName = "合成样例";
+                s.ModelPath = VidiSettings.FindTestModel() ?? "(模型路径)"; s.ModelName = "VINCodeCamera6";
+                s.StreamCount = 1; s.ComputeDevice = "NVIDIA GeForce RTX 3090"; s.Runtime = VidiRuntime.Describe();
+                s.YearCheckEnabled = true; s.RuleMode = VinRuleMode.Standard;
+                s.TotalMs = 820; s.ModelLoadMs = 5879; s.AvgMs = 49; s.MaxMs = 62;
+                foreach (RecognitionRecord r in records)
+                {
+                    switch (r.Outcome)
+                    {
+                        case RecognitionOutcome.Correct: s.Correct++; break;
+                        case RecognitionOutcome.Wrong: s.Wrong++; break;
+                        case RecognitionOutcome.ReadFailed: s.ReadFail++; break;
+                        default: s.Error++; break;
+                    }
+                    if (!r.Gain.HasValue || !r.Exposure.HasValue) s.Unparsed++;
+                }
+                s.Combos = RecognitionEngine.AggregateCombos(records);
+                string best = s.Combos[0].CorrectRate.ToString("0.0", CultureInfo.InvariantCulture);
+                foreach (ComboStat c in s.Combos)
+                    if (Math.Abs(c.CorrectRate - s.Combos[0].CorrectRate) < 1e-9) { c.Recommended = true; s.Recommended.Add(c); }
+                s.RecommendationText = RecognitionEngine.BuildRecommendationText(s.Combos, s.Unparsed, s.Total > 0 ? s.Total : records.Count);
+                s.Total = records.Count;
+                s.OutputFile = path;
+
+                ResultWorkbook.Write(s, records, path);
+                Console.WriteLine("最高正确率：" + (s.Combos.Count > 0 ? (s.Combos[0].CorrectRate * 100).ToString("0.0", CultureInfo.InvariantCulture) : "0.0") + "%   " + s.RecommendationText);
+                Console.WriteLine("已生成：" + path);
+                Console.WriteLine("记录数 " + records.Count + "，组合数 " + s.Combos.Count + "，推荐组合数 " + s.Recommended.Count);
+
+                // ---- 外部来源分支自测：全部图片无增益/曝光 → 仅导出表1（增益/曝光以「--」代替）----
+                string path2 = Path.Combine(Path.GetDirectoryName(path), "自测_识别结果外部来源_仅表1.xlsx");
+                List<RecognitionRecord> ext = new List<RecognitionRecord>();
+                Action<string, string, RecognitionOutcome, string> addExt = (name, text, oc, reason) =>
+                {
+                    RecognitionRecord r = new RecognitionRecord();
+                    r.Index = ext.Count + 1; r.FileName = name; r.FilePath = name;
+                    r.Gain = null; r.Exposure = null;   // 外部来源：缺失
+                    r.ReadText = text; r.Outcome = oc; r.Reason = reason;
+                    r.LoadMs = 12; r.ProcessMs = 28 + ext.Count; r.StreamName = "V22-G_4";
+                    ext.Add(r);
+                };
+                addExt("IMG_0001.bmp", ok17, RecognitionOutcome.Correct, "校验通过（17 位 ISO 3779 加权校验位 + 年份码）");
+                addExt("IMG_0002.bmp", "LSGBB54U0N1123456", RecognitionOutcome.Wrong, "校验位错误（第 9 位应为 '3'，读出 '0'）");
+                addExt("IMG_0003.bmp", string.Empty, RecognitionOutcome.ReadFailed, "读取失败：无匹配");
+
+                RecognitionSummary s2 = new RecognitionSummary();
+                s2.StartTime = DateTime.Now.AddSeconds(-1); s2.EndTime = DateTime.Now;
+                s2.Folder = @"D:\外部图片\测试集"; s2.FolderName = "测试集";
+                s2.ModelPath = s.ModelPath; s2.ModelName = s.ModelName;
+                s2.StreamCount = 1; s2.ComputeDevice = s.ComputeDevice; s2.Runtime = s.Runtime;
+                s2.YearCheckEnabled = true; s2.RuleMode = VinRuleMode.Standard;
+                s2.TotalMs = 90; s2.ModelLoadMs = 5879; s2.AvgMs = 41; s2.MaxMs = 45;
+                s2.Total = ext.Count; s2.Unparsed = ext.Count; s2.ExternalSource = true;
+                s2.Correct = 1; s2.Wrong = 1; s2.ReadFail = 1;
+                s2.RecommendationText = RecognitionEngine.ExternalSourceText();
+                s2.OutputFile = path2;
+                ResultWorkbook.Write(s2, ext, path2);
+                Console.WriteLine("外部来源分支：已生成（仅表1，增益/曝光为「--」）：" + path2);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[失败] " + ex.GetType().Name + "：" + ex.Message);
+                return 9;
+            }
+        }
+
+        // ---------------- VIDI 模型识别 ----------------
+        /// <summary>
+        /// 无界面批量识别：复用与界面完全相同的识别引擎（ViDi 读码 → VIN 校验 → 三表 xlsx）。
+        /// 用法：--recognize &lt;文件夹名|路径&gt; [--model &lt;x.vrws&gt;] [--year on|off] [--rule standard|reference]
+        /// 退出码：0 完成；2 参数错误；7 无可识别图片；8 运行库/模型/许可加载失败。
+        /// </summary>
+        static int Recognize(string[] args)
+        {
+            string folder = null, model = null;
+            bool? checkYear = null;
+            VinRuleMode? rule = null;
+            for (int i = 1; i < args.Length; i++)
+            {
+                string key = args[i].Trim().ToLowerInvariant();
+                if (!key.StartsWith("--")) { if (folder == null) folder = args[i].Trim(); else { Console.WriteLine("参数格式错误：" + args[i]); return 2; } continue; }
+                if (i + 1 >= args.Length) { Console.WriteLine("参数格式错误：" + args[i]); return 2; }
+                string val = args[++i];
+                switch (key)
+                {
+                    case "--folder": folder = val; break;
+                    case "--model": model = val; break;
+                    case "--year": checkYear = val.Trim().Equals("on", StringComparison.OrdinalIgnoreCase); break;
+                    case "--rule":
+                        if (val.Trim().Equals("standard", StringComparison.OrdinalIgnoreCase)) rule = VinRuleMode.Standard;
+                        else if (val.Trim().Equals("reference", StringComparison.OrdinalIgnoreCase)) rule = VinRuleMode.Reference;
+                        else { Console.WriteLine("--rule 只接受 standard 或 reference：" + val); return 2; }
+                        break;
+                    default: Console.WriteLine("未知选项：" + key); return 2;
+                }
+            }
+            if (string.IsNullOrEmpty(folder)) { Console.WriteLine("请指定要识别的文件夹：--recognize <文件夹名|路径>"); return 2; }
+
+            VidiSettings settings = VidiSettings.Load();
+            if (checkYear.HasValue) settings.CheckYearCode = checkYear.Value;
+            if (rule.HasValue) settings.SetRuleMode(rule.Value);
+            Console.WriteLine("VIN 规则：" + VinValidator.RuleText(settings.GetRuleMode(), settings.CheckYearCode));
+            if (!Path.IsPathRooted(folder)) folder = Path.Combine(AppPaths.Info.ImageDirectory, folder);
+            folder = Path.GetFullPath(folder);
+            if (!Directory.Exists(folder)) { Console.WriteLine("[失败] 文件夹不存在：" + folder); return 2; }
+            if (string.IsNullOrEmpty(model))
+            {
+                model = VidiSettings.ResolveDefaultModel(settings.LastModelPath);
+                if (string.IsNullOrEmpty(model)) { Console.WriteLine("[失败] 未找到可用模型，请用 --model <x.vrws> 指定，或把 .vrws 放入 " + AppPaths.Info.VidiModelDirectory); return 2; }
+            }
+            model = Path.GetFullPath(model);
+
+            List<string> files = RecognitionEngine.EnumerateImages(folder);
+            Console.WriteLine("文件夹：" + folder + "（图片 " + files.Count + " 张）");
+            Console.WriteLine("模型：" + model);
+            if (files.Count == 0) { Console.WriteLine("[失败] 文件夹内没有可识别的图片（bmp/png/jpg/tif）"); return 7; }
+
+            RecognitionEngine engine = new RecognitionEngine(folder, model, settings);
+            ManualResetEventSlim done = new ManualResetEventSlim(false);
+            RecognitionSummary summary = null;
+            int shown = 0;
+            engine.StatusChanged += s => Console.WriteLine("[状态] " + s);
+            engine.ItemCompleted += r =>
+            {
+                shown++;
+                Console.WriteLine(string.Format("[{0}/{1}] {2,-42} → {3,-18} {4,-6} {5,5} ms  {6}",
+                    shown, files.Count, r.FileName, string.IsNullOrEmpty(r.ReadText) ? "-" : "'" + r.ReadText + "'",
+                    r.OutcomeText, r.TotalMs, r.Reason));
+            };
+            engine.Finished += s => { summary = s; done.Set(); };
+            Console.CancelKeyPress += (s, e) => { e.Cancel = true; engine.Cancel(); };
+            engine.Start();
+            while (!done.IsSet) done.Wait(500);
+
+            if (summary == null) { Console.WriteLine("[失败] " + engine.Error); return 8; }
+
+            Console.WriteLine();
+            Console.WriteLine("=== 识别汇总 ===");
+            Console.WriteLine(summary.BriefText);
+            if (summary.ExternalSource)
+                Console.WriteLine(RecognitionEngine.ExternalSourceText());
+            else
+                Console.WriteLine("推荐：" + summary.RecommendationText);
+            if (summary.Combos.Count > 0)
+            {
+                Console.WriteLine("增益dB\t曝光μs\t图片\t正确\t错误\t读败\t正确率\t平均ms");
+                foreach (ComboStat c in summary.Combos)
+                    Console.WriteLine(string.Format("{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6:P1}\t{7:0}",
+                        c.Gain, c.Exposure, c.Total, c.Correct, c.Wrong, c.ReadFail, c.CorrectRate, c.AvgMs));
+            }
+            Console.WriteLine(string.IsNullOrEmpty(summary.OutputFile)
+                ? "结果文件未生成：" + summary.OutputError
+                : "结果文件：" + summary.OutputFile);
+            return 0;
         }
 
         static int UiCheck()
@@ -138,6 +372,39 @@ namespace GainExposureSampler.UI
 
                     Console.WriteLine(overflow == 0 ? "UICHECK: PASS 所有参数控件均在可视范围内" : "UICHECK: FAIL 存在超界控件");
                     result = overflow == 0 ? 0 : 1;
+
+                    // VIDI 识别窗口：实例化（不显示、不加载 ViDi 运行库），检查控件装配与是否有控件超出所属容器
+                    Console.WriteLine("UICHECK: --- VIDI 识别窗口 ---");
+                    using (VidiRecognitionForm vidi = new VidiRecognitionForm())
+                    {
+                        // 未显示的窗体不会自动创建子控件句柄/布局，先强制创建并处理布局消息，测量才有意义；
+                        // 未选中的表格页不会布局，逐页切换一遍触发布局后再测量
+                        ForceHandles(vidi);
+                        System.Windows.Forms.TabControl tabsCtl = (System.Windows.Forms.TabControl)vidi.Controls.Find("m_tabs", true)[0];
+                        for (int ti = 0; ti < tabsCtl.TabCount; ti++)
+                        {
+                            tabsCtl.SelectedIndex = ti;
+                            System.Windows.Forms.Application.DoEvents();
+                        }
+                        tabsCtl.SelectedIndex = 0;
+                        System.Windows.Forms.Application.DoEvents();
+                        int vTotal = 0, vOver = 0;
+                        WalkAll(vidi, (c, right, width) =>
+                        {
+                            // DataGridView 内部的滚动条/编辑列等属于控件自身元素，不计入布局检查
+                            if (c.Parent is System.Windows.Forms.DataGridView) return;
+                            vTotal++;
+                            if (right > width + 1)
+                            {
+                                vOver++;
+                                Console.WriteLine("UICHECK [超界] " + c.GetType().Name + " '" + (string.IsNullOrEmpty(c.Name) ? c.Text : c.Name) + "' bounds=" + c.Bounds + " 父=" + c.Parent.GetType().Name + " '" + c.Parent.Name + "' 宽=" + width);
+                            }
+                        });
+                        string tabs = vidi.Controls.Find("m_tabs", true).Length > 0 && ((System.Windows.Forms.TabControl)vidi.Controls.Find("m_tabs", true)[0]).TabCount == 3 ? "3" : "?";
+                        Console.WriteLine("UICHECK: VIDI 窗体=" + vidi.ClientSize.Width + "x" + vidi.ClientSize.Height + " 控件总数=" + vTotal + " 表格页=" + tabs + " 超界数=" + vOver);
+                        if (vOver > 0) result = 1;
+                    }
+                    Console.WriteLine(result == 0 ? "UICHECK: PASS（含 VIDI 识别窗口）" : "UICHECK: FAIL（见上方超界/异常项）");
                 }
                 catch (Exception ex)
                 {
@@ -173,6 +440,23 @@ namespace GainExposureSampler.UI
             return null;
         }
 
+        /// <summary>递归强制创建控件句柄（访问 Handle 即触发创建），使未显示窗体也完成布局</summary>
+        static void ForceHandles(System.Windows.Forms.Control root)
+        {
+            var h = root.Handle;
+            foreach (System.Windows.Forms.Control c in root.Controls) ForceHandles(c);
+        }
+
+        /// <summary>递归遍历全部控件，报告其相对「直接父容器」的右边界与父容器内容宽（Dock=Fill 的根子控件跳过）</summary>
+        static void WalkAll(System.Windows.Forms.Control root, Action<System.Windows.Forms.Control, int, int> visit)
+        {
+            foreach (System.Windows.Forms.Control c in root.Controls)
+            {
+                visit(c, c.Right, c.Parent.ClientSize.Width);
+                if (c.Controls.Count > 0) WalkAll(c, visit);
+            }
+        }
+
         static void Walk(System.Windows.Forms.Control root, System.Windows.Forms.Control panel,
                          Action<System.Windows.Forms.Control, int> visit)
         {
@@ -199,6 +483,12 @@ namespace GainExposureSampler.UI
             Console.WriteLine("  GainExposureSampler.exe --selftest          遍历所有相机并输出能力报告");
             Console.WriteLine("  GainExposureSampler.exe --shot    [选项]     无界面单张试拍（验证存图链路）");
             Console.WriteLine("  GainExposureSampler.exe --capture [选项]     无界面批量采样");
+            Console.WriteLine("  GainExposureSampler.exe --recognize <文件夹> [--model x.vrws] [--year on|off] [--rule standard|reference]");
+            Console.WriteLine("                                           无界面 VIDI 模型识别（读码 + VIN 校验 + 三表 xlsx）");
+            Console.WriteLine("  GainExposureSampler.exe --vintest          VIN 校验算法自测");
+            Console.WriteLine("  GainExposureSampler.exe --xlsxtest [路径]  用合成数据生成三表 xlsx（不依赖相机/ViDi，核对版式）");
+            Console.WriteLine("  GainExposureSampler.exe --uicheck          界面布局自检");
+            Console.WriteLine("  GainExposureSampler.exe --opendir [路径]   目录打开诊断");
             Console.WriteLine();
             Console.WriteLine("--capture 选项（未指定时读取运行资料\\Configurations\\SamplerConfigurations.json）：");
             Console.WriteLine("  --serial <SN>          相机序列号（必填，或 --index n）");

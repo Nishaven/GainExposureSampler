@@ -66,6 +66,11 @@ namespace GainExposureSampler.Core
         public bool GainFirstOrder { get; set; } = true;
         /// <summary>触发方式："Continuous"=连续采集丢弃旧帧，"Software"=软触发</summary>
         public string TriggerMode { get; set; } = "Software";
+        /// <summary>
+        /// 图像输出通道（对应 ImageChannelMode 枚举值，0=彩色原样）。
+        /// 彩色相机可选 灰度/R/G/B 单通道；黑白相机固定原样（该值被忽略）。
+        /// </summary>
+        public int ImageChannelIndex { get; set; } = 0;
         /// <summary>是否在文件名中写入实际回读的曝光/增益值</summary>
         public bool UseActualValueInFileName { get; set; } = true;
         /// <summary>磁盘剩余空间低于该值(MB)时自动停止；0=不检查</summary>

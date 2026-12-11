@@ -15,6 +15,7 @@
     <Company>SmartVisionSystem 衍生工具</Company>
     <Copyright>Copyright © 2026</Copyright>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <Deterministic>true</Deterministic>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <DebugType>full</DebugType>
@@ -24,6 +25,19 @@
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <OutputPath>bin\$(Platform)\$(Configuration)\</OutputPath>
   </PropertyGroup>
+  <PropertyGroup>
+    <!-- ViDi（Cognex VisionPro Deep Learning）托管程序集目录：默认官方安装位置，可用 -p:VidiDir=... 覆盖。
+         ViDi 运行库只有 64 位版本：AnyCPU + Prefer32Bit=false 在 64 位系统上即以 64 位进程运行。
+         目录不存在时不引用 ViDi，并改用 VidiRecognizer.Stub.cs 占位实现 —— 未装 ViDi 的机器
+         仍可编译、运行采样功能，仅「VIDI 识别」提示不可用。
+         ViDi 程序集既不拷贝也不内嵌：运行时由 Core/Vidi/VidiRuntime.cs 按需解析。 -->
+    <VidiDir Condition="'$(VidiDir)' == ''">C:\Program Files\Cognex\VisionPro Deep Learning\2.1\Cognex Deep Learning Studio</VidiDir>
+    <HasVidi Condition="'$(HasVidi)' == '' and Exists('$(VidiDir)\ViDi.NET.Local.dll')">true</HasVidi>
+    <HasVidi Condition="'$(HasVidi)' == ''">false</HasVidi>
+  </PropertyGroup>
+  <Target Name="WarnNoVidi" BeforeTargets="CoreCompile" Condition="'$(HasVidi)' != 'true'">
+    <Warning Text="未在 '$(VidiDir)' 找到 ViDi 运行库，VIDI 识别功能以占位实现编译（采样功能不受影响）。如需启用请用 -p:VidiDir=&lt;VisionPro Deep Learning 安装目录&gt; 指定。" />
+  </Target>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <Optimize>true</Optimize>
     <DebugType>pdbonly</DebugType>
@@ -45,6 +59,24 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xml" />
     <Reference Include="Microsoft.CSharp" />
+    <!-- xlsx 生成（System.IO.Compression）：框架自带，零第三方依赖 -->
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(HasVidi)' == 'true'">
+    <!-- ViDi 托管程序集：仅编译期引用，不拷贝（Private=false），运行时由 VidiRuntime 按需从安装目录加载 -->
+    <Reference Include="ViDi.NET"><HintPath>$(VidiDir)\ViDi.NET.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ViDi.NET.Base"><HintPath>$(VidiDir)\ViDi.NET.Base.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ViDi.NET.Common"><HintPath>$(VidiDir)\ViDi.NET.Common.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ViDi.NET.Data"><HintPath>$(VidiDir)\ViDi.NET.Data.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ViDi.NET.Extensions"><HintPath>$(VidiDir)\ViDi.NET.Extensions.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ViDi.NET.Interfaces"><HintPath>$(VidiDir)\ViDi.NET.Interfaces.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ViDi.NET.Local"><HintPath>$(VidiDir)\ViDi.NET.Local.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ViDi.NET.Logging"><HintPath>$(VidiDir)\ViDi.NET.Logging.dll</HintPath><Private>false</Private></Reference>
+    <Compile Remove="Core\Vidi\VidiRecognizer.Stub.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(HasVidi)' != 'true'">
+    <Compile Remove="Core\Vidi\VidiRecognizer.cs" />
   </ItemGroup>
   <ItemGroup>
     <!-- log4net.config 同时作为内嵌资源，保证单文件 EXE 部署时日志配置自包含 -->

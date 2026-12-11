@@ -34,8 +34,17 @@ namespace GainExposureSampler.Core
         public override string ToString()
         {
             return Valid
-                ? string.Format("{0:0.###} ~ {1:0.###}（当前 {2:0.###}）", Min, Max, Current)
+                ? string.Format("{0} ~ {1}（当前 {2}）", Fmt(Min), Fmt(Max), Fmt(Current))
                 : "未读取";
+        }
+
+        /// <summary>截断到 3 位小数（不四舍五入）：整数去小数、0 显示为 0，非整数固定 3 位小数。</summary>
+        static string Fmt(double v)
+        {
+            decimal d = (decimal)v;
+            decimal t = decimal.Truncate(d * 1000m) / 1000m;
+            if (t == decimal.Truncate(t)) return t.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+            return t.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
         }
     }
 
@@ -91,6 +100,10 @@ namespace GainExposureSampler.Core
         public int Height { get; private set; }
         /// <summary>帧数据最大长度</summary>
         public uint PayloadSize { get; private set; }
+        /// <summary>是否彩色相机（打开时按相机像素格式规格识别）</summary>
+        public bool IsColorCamera { get; private set; }
+        /// <summary>相机当前像素格式名（如 BayerRG8 / Mono8）</summary>
+        public string CameraPixelFormatText { get; private set; } = string.Empty;
 
         // 转换缓存（供预览/保存用，尺寸变化时重新分配）
         IntPtr m_convertBuffer = IntPtr.Zero;
@@ -138,6 +151,12 @@ namespace GainExposureSampler.Core
                         info.DeviceVersion = SafeStr(gige.chDeviceVersion);
                         info.UserDefinedName = SafeStr(gige.chUserDefinedName);
                         info.IpAddress = UIntIpToString(gige.nCurrentIp);
+                        info.SubNetMask = UIntIpToString(gige.nCurrentSubNetMask);
+                        info.Gateway = UIntIpToString(gige.nDefultGateWay);
+                        info.MacAddress = FormatMac(device.nMacAddrHigh, device.nMacAddrLow);
+                        // 设备名称：相机 IP 与本机某网卡同网段 → 该网卡连接名（本机以太网命名）；
+                        // 否则视为经交换机接入（或读不到 IP），显示固定文案。
+                        info.DeviceName = CameraInfo.ResolveAdapterName(info.IpAddress) ?? "交换机协议联入";
                     }
                     else if (device.nTLayerType == MV_USB_DEVICE)
                     {
@@ -149,11 +168,15 @@ namespace GainExposureSampler.Core
                         info.Manufacturer = SafeStr(usb.chManufacturerName);
                         info.DeviceVersion = SafeStr(usb.chDeviceVersion);
                         info.UserDefinedName = SafeStr(usb.chUserDefinedName);
+                        // USB 设备无 IP/掩码/网关（结构体里没有这些字段），MAC 一般也为 0
+                        info.MacAddress = FormatMac(device.nMacAddrHigh, device.nMacAddrLow);
+                        info.DeviceName = "交换机协议联入";
                     }
                     else
                     {
                         info.LinkType = CameraLinkType.CameraLink;
                         info.Model = "CameraLink 设备";
+                        info.DeviceName = "交换机协议联入";
                     }
                     devices.Add(info);
                 }
@@ -184,6 +207,27 @@ namespace GainExposureSampler.Core
                     (ip >> 24) & 0xFF, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF);
             }
             catch { return string.Empty; }
+        }
+
+        /// <summary>
+        /// 把 SDK 的 MAC 高/低 32 位拼成 6 字节物理地址文本（AA-BB-CC-DD-EE-FF）。
+        /// 全 0 视为无 MAC（USB 等设备常见），返回空。
+        /// </summary>
+        static string FormatMac(UInt32 high, UInt32 low)
+        {
+            if (high == 0 && low == 0) return string.Empty;
+            byte[] mac = new byte[6];
+            mac[0] = (byte)((high >> 8) & 0xFF);
+            mac[1] = (byte)(high & 0xFF);
+            mac[2] = (byte)((low >> 24) & 0xFF);
+            mac[3] = (byte)((low >> 16) & 0xFF);
+            mac[4] = (byte)((low >> 8) & 0xFF);
+            mac[5] = (byte)(low & 0xFF);
+            bool allZero = true;
+            foreach (byte b in mac) { if (b != 0) { allZero = false; break; } }
+            if (allZero) return string.Empty;
+            return string.Format("{0:X2}-{1:X2}-{2:X2}-{3:X2}-{4:X2}-{5:X2}",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
         }
 
         /// <summary>
@@ -241,6 +285,21 @@ namespace GainExposureSampler.Core
 
                 // 曝光/增益能力范围
                 ReadParameterRanges();
+
+                // 按相机规格识别彩色/黑白（像素格式含 Bayer/YUV/RGB/YCoCg 即彩色），
+                // 供界面决定图像通道选择是否可用，以及默认按相机原生通道显示。
+                MVCC_ENUMVALUE stFmt = new MVCC_ENUMVALUE();
+                if (MvCamError.Ok(m_camera.MV_CC_GetEnumValue_NET("PixelFormat", ref stFmt)))
+                {
+                    MvGvspPixelType fmt = (MvGvspPixelType)stFmt.nCurValue;
+                    CameraPixelFormatText = PixelTypeHelper.Name(fmt);
+                    IsColorCamera = PixelTypeHelper.IsColor(fmt);
+                }
+                else
+                {
+                    CameraPixelFormatText = string.Empty;
+                    IsColorCamera = false;
+                }
 
                 // 关闭自动曝光与自动增益，保证采样值可控
                 m_camera.MV_CC_SetEnumValue_NET("ExposureAuto", (uint)MV_CAM_EXPOSURE_AUTO_MODE.MV_EXPOSURE_AUTO_MODE_OFF);
@@ -582,6 +641,95 @@ namespace GainExposureSampler.Core
         }
 
         /// <summary>
+        /// 稳健存图（带通道选择）：彩色原样走 SDK 原生存图；灰度/R/G/B 单通道先经
+        /// ToBitmap 转出目标通道位图，再用 GDI+ 落盘（黑白帧任何通道均等价原生灰度，
+        /// 直接走原生存图）。文件名冲突换名逻辑与无通道版本一致。
+        /// </summary>
+        public bool SaveFrameRobust(GrabResult result, string desiredPath, OutputImageFormat format, int quality,
+                                    ImageChannelMode channel, out string savedPath, out string message)
+        {
+            savedPath = string.Empty;
+            message = string.Empty;
+            if (channel == ImageChannelMode.Color || PixelTypeHelper.IsMono8(result.PixelTypeEnum))
+            {
+                return SaveFrameRobust(result, desiredPath, format, quality, out savedPath, out message);
+            }
+
+            // 单通道 / 灰度：转位图后 GDI 落盘
+            string err;
+            string path;
+            if (!PathAccess.ResolveAvailableFile(desiredPath, out path, out err))
+            {
+                message = "无法生成可用文件名：" + err;
+                return false;
+            }
+            Bitmap bmp = null;
+            try
+            {
+                bmp = ToBitmap(result, channel);
+                if (bmp == null) { message = "通道转换失败（像素格式不支持）"; return false; }
+                if (SaveBitmapByGdi(bmp, path, format, out message))
+                {
+                    savedPath = path;
+                    message = "已保存（" + ImageChannelModeText.Note(channel) + "）：" + path;
+                    return true;
+                }
+                return false;
+            }
+            finally
+            {
+                if (bmp != null) bmp.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// 把已转换好的位图按所选格式落盘（GDI+）。
+        /// 8 位索引位图对 JPEG/TIFF 编码器不兼容时，升为 24 位灰度复制后重存。
+        /// </summary>
+        bool SaveBitmapByGdi(Bitmap bmp, string filePath, OutputImageFormat format, out string message)
+        {
+            message = string.Empty;
+            try
+            {
+                string dirErr;
+                if (!PathAccess.EnsureDirectoryFor(filePath, out dirErr))
+                {
+                    message = dirErr;
+                    return false;
+                }
+                ImageFormat fmt;
+                switch (format)
+                {
+                    case OutputImageFormat.Png: fmt = ImageFormat.Png; break;
+                    case OutputImageFormat.Jpeg: fmt = ImageFormat.Jpeg; break;
+                    case OutputImageFormat.Tiff: fmt = ImageFormat.Tiff; break;
+                    default: fmt = ImageFormat.Bmp; break;
+                }
+                try
+                {
+                    bmp.Save(filePath, fmt);
+                    return true;
+                }
+                catch (ExternalException)
+                {
+                    // 8bpp 索引位图存 JPEG/TIFF 可能抛「GDI+ 一般性错误」：升 24 位后重存
+                    using (Bitmap up = new Bitmap(bmp.Width, bmp.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                    using (Graphics g = Graphics.FromImage(up))
+                    {
+                        g.DrawImage(bmp, 0, 0, bmp.Width, bmp.Height);
+                        up.Save(filePath, fmt);
+                    }
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                message = "GDI+ 存图失败：" + ex.GetType().Name + "：" + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>
         /// 用 GDI+ 把帧保存成图片（兜底路径）。错误原因逐层判定，避免一律误报为「文件被占用」。
         /// </summary>
         bool SaveFrameByGdi(GrabResult result, string filePath, OutputImageFormat format, out string message)
@@ -678,9 +826,18 @@ namespace GainExposureSampler.Core
         }
 
         /// <summary>
-        /// 把帧转为 GDI+ Bitmap（预览用；调用方负责 Dispose）
+        /// 把帧转为 GDI+ Bitmap（调用方负责 Dispose）。
         /// </summary>
         public Bitmap ToBitmap(GrabResult result)
+        {
+            return ToBitmap(result, ImageChannelMode.Color);
+        }
+
+        /// <summary>
+        /// 把帧转为 GDI+ Bitmap，可指定输出通道（彩色原样 / 灰度 / R/G/B 单通道）。
+        /// 彩色帧统一先经 SDK 转 RGB8，再按通道生成位图；黑白帧任何模式均输出原生灰度。
+        /// </summary>
+        public Bitmap ToBitmap(GrabResult result, ImageChannelMode channel)
         {
             if (result == null || !result.Success || result.Buffer == IntPtr.Zero) return null;
             try
@@ -717,7 +874,7 @@ namespace GainExposureSampler.Core
                     }
                     else
                     {
-                        // 彩色：统一转 RGB8 再建 24 位位图
+                        // 彩色：统一转 RGB8 再按所选通道输出
                         int need = w * h * 3;
                         if (m_convertBufferSize < need)
                         {
@@ -737,21 +894,68 @@ namespace GainExposureSampler.Core
                         int nRet = m_camera.MV_CC_ConvertPixelType_NET(ref cvt);
                         if (!MvCamError.Ok(nRet)) return null;
 
-                        Bitmap bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-                        BitmapData data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                        if (channel == ImageChannelMode.Color)
+                        {
+                            // 关键修复（2026-12-10 彩色相机颜色不对）：SDK 的 RGB8_Packed
+                            // 按「自上而下、R-G-B」排列，而 GDI+ 24bppRgb 位图按「B-G-R」存储；
+                            // 旧实现整行直拷导致红蓝互换。现在逐行拷贝时交换 R/B 字节
+                            // （并保留原有的上下翻转处理）。
+                            Bitmap bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                            BitmapData data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                            try
+                            {
+                                int bytesPerRow = w * 3;
+                                byte[] row = new byte[bytesPerRow];
+                                for (int y = 0; y < h; y++)
+                                {
+                                    IntPtr src = IntPtr.Add(m_convertBuffer, (h - 1 - y) * bytesPerRow);
+                                    Marshal.Copy(src, row, 0, bytesPerRow);
+                                    for (int x = 0; x < bytesPerRow; x += 3)
+                                    {
+                                        byte r = row[x];
+                                        row[x] = row[x + 2];
+                                        row[x + 2] = r;
+                                    }
+                                    IntPtr dst = IntPtr.Add(data.Scan0, y * data.Stride);
+                                    Marshal.Copy(row, 0, dst, bytesPerRow);
+                                }
+                            }
+                            finally { bmp.UnlockBits(data); }
+                            return bmp;
+                        }
+
+                        // 灰度 / R / G / B 单通道：从 RGB8 中抽通道或做亮度加权，输出 8 位灰度图
+                        int chOffset = channel == ImageChannelMode.Red ? 0 : (channel == ImageChannelMode.Green ? 1 : 2);
+                        bool luma = channel == ImageChannelMode.Gray;
+                        Bitmap gray = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format8bppIndexed);
+                        System.Drawing.Imaging.ColorPalette palette = gray.Palette;
+                        for (int i = 0; i < 256; i++) palette.Entries[i] = Color.FromArgb(i, i, i);
+                        gray.Palette = palette;
+                        BitmapData gdata = gray.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format8bppIndexed);
                         try
                         {
-                            // SDK 输出为自上而下，GDI+ 24bpp 位图存储为自下而上：逐行翻转拷贝
                             int bytesPerRow = w * 3;
+                            byte[] srcRow = new byte[bytesPerRow];
+                            byte[] dstRow = new byte[w];
                             for (int y = 0; y < h; y++)
                             {
-                                IntPtr dst = IntPtr.Add(data.Scan0, y * data.Stride);
                                 IntPtr src = IntPtr.Add(m_convertBuffer, (h - 1 - y) * bytesPerRow);
-                                CopyMemory(dst, src, (uint)bytesPerRow);
+                                Marshal.Copy(src, srcRow, 0, bytesPerRow);
+                                if (luma)
+                                {
+                                    for (int x = 0; x < w; x++)
+                                        dstRow[x] = (byte)((srcRow[x * 3] * 299 + srcRow[x * 3 + 1] * 587 + srcRow[x * 3 + 2] * 114) / 1000);
+                                }
+                                else
+                                {
+                                    for (int x = 0; x < w; x++) dstRow[x] = srcRow[x * 3 + chOffset];
+                                }
+                                IntPtr dst = IntPtr.Add(gdata.Scan0, y * gdata.Stride);
+                                Marshal.Copy(dstRow, 0, dst, w);
                             }
                         }
-                        finally { bmp.UnlockBits(data); }
-                        return bmp;
+                        finally { gray.UnlockBits(gdata); }
+                        return gray;
                     }
                 }
             }

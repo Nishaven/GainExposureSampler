@@ -7,6 +7,10 @@
 //       界面通过事件回调刷新，避免取流被 UI 阻塞。
 //       2026-12-07：存图路径固定为 运行资料\采样图片（受信任目录），
 //       删除自定义保存路径功能，新增「打开存图路径」按钮。
+//       2026-12-10：② 采样参数与任务 面板改为顶部标签页，新增独立功能区
+//       「持续软触发」（Core.SoftTriggerEngine）：手动启动后循环软触发采帧
+//       仅刷新预览、不存图；曝光/增益运行中实时修改立即生效；
+//       与采样任务互斥——任一功能运行期间禁止切换标签页。
 // ============================================================
 using GainExposureSampler.Core;
 using GainExposureSampler.Logging;
@@ -35,17 +39,25 @@ namespace GainExposureSampler.UI
 
         // ===== 控件：相机（顶部列表 + 下方详情）=====
         UIDataGridView m_camList;
-        readonly UILabel[] m_detailValues = new UILabel[5];
+        readonly UILabel[] m_detailValues = new UILabel[10];
         UIButton m_btnRefresh, m_btnOpen, m_btnClose;
         UILabel m_labCamera;
 
         // ===== 控件：参数 =====
         UITextBox m_txtMinExp, m_txtMaxExp, m_txtStepExp, m_txtMinGain, m_txtMaxGain, m_txtStepGain;
         UITextBox m_txtInterval, m_txtSettle, m_txtTimeout, m_txtCount, m_txtDisk, m_txtTaskName, m_txtJpegQuality;
-        UIComboBox m_cmbFormat, m_cmbTrigger, m_cmbOrder;
+        UIComboBox m_cmbFormat, m_cmbTrigger, m_cmbOrder, m_cmbChannel, m_cmbSoftChannel;
         UICheckBox m_chkActualName;
-        UIButton m_btnReadRange, m_btnSaveConfig, m_btnSingle, m_btnStart, m_btnStop, m_btnOpenSaveDir;
-        UILabel m_labPlan, m_labAbility, m_labSavePath;
+        UIButton m_btnSaveConfig, m_btnSingle, m_btnStart, m_btnStop, m_btnOpenSaveDir;
+        UILabel m_labPlan, m_labExpRange, m_labGainRange, m_labSavePath;
+
+        // ===== 控件：持续软触发（② 面板内独立标签页，与采样任务互斥）=====
+        TabControl m_tabs;
+        TabPage m_pageSample, m_pageSoftLive, m_pageSystem, m_pageVidi;
+        UITextBox m_txtSoftExp, m_txtSoftGain, m_txtSoftSettle, m_txtSoftInterval;
+        UIButton m_btnSoftStart, m_btnSoftStop;
+        UILabel m_labSoftStatus;
+        SoftTriggerEngine m_softLive;
 
         // ===== 控件：预览与日志 =====
         PictureBox m_preview;
@@ -56,11 +68,12 @@ namespace GainExposureSampler.UI
         readonly Queue<Log.UiLogEntry> m_logQueue = new Queue<Log.UiLogEntry>();
         readonly object m_logLock = new object();
 
-        const int RowH = 42;
+        const int RowH = 36;
 
         /// <summary>主窗体构造：装配界面、加载配置并枚举相机</summary>
         public MainForm()
         {
+            try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             BuildUi();
             ApplyConfigToUi();
             Log.InitializeUiLog();
@@ -88,12 +101,12 @@ namespace GainExposureSampler.UI
             UITitlePanel pCamera = new UITitlePanel { Dock = DockStyle.Left, Text = "① 相机", TitleHeight = 34, Width = 360, Padding = new Padding(6) };
             UITitlePanel pPreview = new UITitlePanel { Dock = DockStyle.Fill, Text = "③ 预览与进度", TitleHeight = 34, Padding = new Padding(6) };
             UITitlePanel pParam = new UITitlePanel { Dock = DockStyle.Right, Text = "② 采样参数与任务", TitleHeight = 34, Width = 620, Padding = new Padding(6) };
-            UITitlePanel pLog = new UITitlePanel { Dock = DockStyle.Bottom, Text = "④ 运行日志", TitleHeight = 34, Height = 280, Padding = new Padding(6) };
+            UITitlePanel pLog = new UITitlePanel { Dock = DockStyle.Bottom, Text = "④ 运行日志", TitleHeight = 34, Height = 330, Padding = new Padding(6) };
             // 停靠顺序：Fill 控件先加，边缘控件后加（后加者先停靠、占据边缘），
             // 这样 pPreview 才能正确填充剩余中间区域。
             Controls.Add(pPreview);
-            Controls.Add(pLog);
             Controls.Add(pParam);
+            Controls.Add(pLog);
             Controls.Add(pCamera);
 
             BuildCameraPanel(pCamera);
@@ -140,10 +153,8 @@ namespace GainExposureSampler.UI
                 RowTemplate = { Height = 26 }
             };
             m_camList.AddColumn("Index", "Index", 60, DataGridViewContentAlignment.MiddleCenter, false);
-            m_camList.AddColumn("Type", "Type", 80, DataGridViewContentAlignment.MiddleCenter, false);
-            m_camList.AddColumn("Model", "Model", 150, DataGridViewContentAlignment.MiddleLeft, false);
-            m_camList.AddColumn("Serial", "Serial", 150, DataGridViewContentAlignment.MiddleLeft, false);
-            m_camList.AddColumn("Ip", "IP", 130, DataGridViewContentAlignment.MiddleLeft, false);
+            m_camList.AddColumn("Model", "Model", 170, DataGridViewContentAlignment.MiddleLeft, false);
+            m_camList.AddColumn("Serial", "Serial", 130, DataGridViewContentAlignment.MiddleLeft, false);
             m_camList.SelectionChanged += (s, e) => OnCameraSelected();
             split.Panel1.Controls.Add(m_camList);
 
@@ -164,37 +175,28 @@ namespace GainExposureSampler.UI
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
+            // 2026-12-10：详情改为「每项信息独占一行」的单列布局（Index/IP/Model/Type/Serial），
+            // 内容不变，整行展示不堆叠、不换行挤压。
             TableLayoutPanel detailTable = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                ColumnCount = 2,
-                RowCount = 5,
+                ColumnCount = 1,
+                RowCount = DetailNames.Length,
                 BackColor = Color.Transparent
             };
-            detailTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80F));
             detailTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            for (int i = 0; i < 5; i++) detailTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
-
-            string[] labels = { "Index:", "IP:", "Model:", "Type:", "Serial:" };
-            for (int i = 0; i < labels.Length; i++)
+            for (int i = 0; i < DetailNames.Length; i++)
             {
-                detailTable.Controls.Add(new UILabel
-                {
-                    Text = labels[i],
-                    Dock = DockStyle.Fill,
-                    TextAlign = ContentAlignment.MiddleLeft,
-                    ForeColor = Color.DimGray
-                }, 0, i);
-
+                detailTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
                 UILabel val = new UILabel
                 {
-                    Text = "-",
+                    Text = DetailNames[i] + "：-",
                     Dock = DockStyle.Fill,
                     TextAlign = ContentAlignment.MiddleLeft,
                     ForeColor = Color.Black,
                     AutoEllipsis = true
                 };
-                detailTable.Controls.Add(val, 1, i);
+                detailTable.Controls.Add(val, 0, i);
                 m_detailValues[i] = val;
             }
 
@@ -222,6 +224,21 @@ namespace GainExposureSampler.UI
         /// <summary>序列号显示上限：20 字符（超出加省略号）</summary>
         const int SerialMaxChars = 20;
 
+        /// <summary>相机详情各行信息名（顺序与 m_detailValues 下标一致，每项独占一行）</summary>
+        static readonly string[] DetailNames =
+        {
+            "INDEX",      // 枚举序号
+            "设备名称",   // 本机网卡连接名匹配；无则「交换机协议联入」
+            "物理地址",   // 设备 MAC
+            "设备型号",   // MODEL
+            "序列号",     // SN
+            "IP地址",     // 仅 GigE
+            "子网掩码",   // 仅 GigE
+            "网关",       // 仅 GigE
+            "厂商",       // Manufacturer
+            "设备版本"    // DeviceVersion / 固件
+        };
+
         /// <summary>按上限截断字符串（超长时保留末尾，便于识别差异部分）</summary>
         static string Clamp(string s, int max)
         {
@@ -234,84 +251,92 @@ namespace GainExposureSampler.UI
         {
             // 参数面板位于右侧，宽度 620（内容区约 600）。采用「每行 2 列」紧凑排布，
             // 保证所有输入框都在可视宽度内，不会再出现第 3 列被裁切、无法输入的问题。
+            // 2026-12-10：面板顶部改为标签页（置顶），把原「采样任务」与新增
+            // 「持续软触发」拆成两个独立功能区；任一功能运行期间禁止切换到另一页，
+            // 避免两套取流逻辑同时占用同一台相机。
+            m_tabs = new TabControl
+            {
+                Name = "m_tabs",
+                Dock = DockStyle.Fill,
+                Font = new Font("微软雅黑", 10.5F)
+            };
+            m_pageSample = new TabPage("曝光增益步进采样");
+            m_pageSoftLive = new TabPage("持续软触发");
+            m_pageSystem = new TabPage("基础系统参数");
+            m_pageVidi = new TabPage("VIDI 识别");
+            m_tabs.TabPages.Add(m_pageSystem);
+            m_tabs.TabPages.Add(m_pageSoftLive);
+            m_tabs.TabPages.Add(m_pageSample);
+            m_tabs.TabPages.Add(m_pageVidi);
+            m_tabs.Selecting += Tabs_Selecting;
+            panel.Controls.Add(m_tabs);
+
             UIPanel host = new UIPanel { Dock = DockStyle.Fill };
-            panel.Controls.Add(host);
+            m_pageSample.Controls.Add(host);
 
             const int labelW = 92, boxW = 150;
             int colA = 10, colB = 306;   // 两列起点：10 与 306，列间距足够放 label+box(242)
 
-            // 第 0 行：曝光下限 / 曝光上限
-            m_txtMinExp = AddParam(host, "曝光下限 μs", colA, labelW, boxW, 0, true);
-            m_txtMaxExp = AddParam(host, "曝光上限 μs", colB, labelW, boxW, 0, true);
-            // 第 1 行：曝光步进 / 增益下限
-            m_txtStepExp = AddParam(host, "曝光步进 μs", colA, labelW, boxW, 1, true);
-            m_txtMinGain = AddParam(host, "增益下限 dB", colB, labelW, boxW, 1, true);
-            // 第 2 行：增益上限 / 增益步进
-            m_txtMaxGain = AddParam(host, "增益上限 dB", colA, labelW, boxW, 2, true);
-            m_txtStepGain = AddParam(host, "增益步进 dB", colB, labelW, boxW, 2, true);
-            // 第 3 行：拍照间隔 / 稳定延时
-            m_txtInterval = AddParam(host, "拍照间隔 ms", colA, labelW, boxW, 3, false);
-            m_txtSettle = AddParam(host, "稳定延时 ms", colB, labelW, boxW, 3, false);
-            // 第 4 行：取图超时 / 每组张数
-            m_txtTimeout = AddParam(host, "取图超时 ms", colA, labelW, boxW, 4, false);
-            m_txtCount = AddParam(host, "每组张数", colB, labelW, boxW, 4, false);
-            // 第 5 行：磁盘下限 / 图片格式
-            m_txtDisk = AddParam(host, "磁盘下限 MB", colA, labelW, boxW, 5, false);
-            m_cmbFormat = AddCombo(host, "图片格式", colB, 5, "BMP", "PNG", "JPEG", "TIFF");
-            // 第 6 行：触发方式 / 遍历顺序
-            m_cmbTrigger = AddCombo(host, "触发方式", colA, 6, "软触发", "连续采集");
-            m_cmbOrder = AddCombo(host, "遍历顺序", colB, 6, "增益外层", "曝光外层");
-            // 第 7 行：JPEG 质量 / 命名方式勾选
-            m_txtJpegQuality = AddParam(host, "JPEG 质量", colA, labelW, boxW, 7, false);
+            // ===== 曝光参数组 =====
+            // 第 0 行：曝光允许范围 + 当前值（打开相机后自动读取）
+            m_labExpRange = new UILabel { Name = "m_labExpRange", Location = new Point(colA, 12 + 0 * RowH + 5), Size = new Size(590, 24), ForeColor = Color.DodgerBlue, Text = "曝光允许范围：未读取（打开相机后自动显示）" };
+            host.Controls.Add(m_labExpRange);
+            // 第 1 行：曝光下限 / 曝光上限
+            m_txtMinExp = AddParam(host, "曝光下限 μs", colA, labelW, boxW, 1, true);
+            m_txtMaxExp = AddParam(host, "曝光上限 μs", colB, labelW, boxW, 1, true);
+            // 第 2 行：曝光步进
+            m_txtStepExp = AddParam(host, "曝光步进 μs", colA, labelW, boxW, 2, true);
+
+            // 第 3 行：曝光 / 增益分组分隔线（上下各保留 ≥4px 空余）
+            host.Controls.Add(HLine(colA, 12 + 3 * RowH, 590));
+
+            // ===== 增益参数组 =====
+            // 第 4 行：增益允许范围 + 当前值
+            m_labGainRange = new UILabel { Name = "m_labGainRange", Location = new Point(colA, 12 + 4 * RowH + 5), Size = new Size(590, 24), ForeColor = Color.DodgerBlue, Text = "增益允许范围：未读取（打开相机后自动显示）" };
+            host.Controls.Add(m_labGainRange);
+            // 第 5 行：增益下限 / 增益上限
+            m_txtMinGain = AddParam(host, "增益下限 dB", colA, labelW, boxW, 5, true);
+            m_txtMaxGain = AddParam(host, "增益上限 dB", colB, labelW, boxW, 5, true);
+            // 第 6 行：增益步进
+            m_txtStepGain = AddParam(host, "增益步进 dB", colA, labelW, boxW, 6, true);
+
+            // 第 7 行：增益组与其它参数的分隔线
+            host.Controls.Add(HLine(colA, 12 + 7 * RowH, 590));
+
+            // 第 8 行：拍照间隔 / 稳定延时
+            m_txtInterval = AddParam(host, "拍照间隔 ms", colA, labelW, boxW, 8, false);
+            m_txtSettle = AddParam(host, "稳定延时 ms", colB, labelW, boxW, 8, false);
+            // 第 9 行：取图超时 / 每组张数
+            m_txtTimeout = AddParam(host, "取图超时 ms", colA, labelW, boxW, 9, false);
+            m_txtCount = AddParam(host, "每组张数", colB, labelW, boxW, 9, false);
+            // 第 10 行：触发方式
+            m_cmbTrigger = AddCombo(host, "触发方式", colA, 10, "软触发", "连续采集");
+
+            // 第 11 行：任务名称 / 命名方式勾选
+            int y = 12 + 11 * RowH;
+            host.Controls.Add(new UILabel { Text = "任务名称", Location = new Point(colA, y + 5), Size = new Size(70, 24), TextAlign = ContentAlignment.MiddleLeft });
+            m_txtTaskName = new UITextBox { Name = "m_txtTaskName", Location = new Point(colA + 72, y), Size = new Size(190, 29), Text = "采样任务" };
+            host.Controls.Add(m_txtTaskName);
             m_chkActualName = new UICheckBox
             {
                 Name = "m_chkActualName",
                 Text = "文件名用实际回读值",
-                Location = new Point(colB, 12 + 7 * RowH + 4),
-                Size = new Size(230, 24),
+                Location = new Point(colB, y + 2),
+                Size = new Size(210, 24),
                 Checked = true
             };
             host.Controls.Add(m_chkActualName);
 
-            // 第 8 行：存图位置（固定，只读展示）+ 打开存图路径按钮
-            int y = 12 + 8 * RowH;
-            host.Controls.Add(new UILabel { Text = "存图位置", Location = new Point(colA, y + 5), Size = new Size(70, 24), TextAlign = ContentAlignment.MiddleLeft });
-            m_labSavePath = new UILabel
-            {
-                Name = "m_labSavePath",
-                Location = new Point(colA + 72, y + 5),
-                Size = new Size(420, 24),
-                Text = AppPaths.Info.ImageDirectory,
-                ForeColor = Color.DimGray,
-                TextAlign = ContentAlignment.MiddleLeft,
-                AutoEllipsis = true
-            };
-            host.Controls.Add(m_labSavePath);
-            m_btnOpenSaveDir = NewButton("m_btnOpenSaveDir", "打开存图路径", colA + 500, y, 100);
-            m_btnOpenSaveDir.FillColor = Color.FromArgb(120, 125, 132);
-            m_btnOpenSaveDir.Click += (s, e) => OpenSaveDir();
-            host.Controls.Add(m_btnOpenSaveDir);
-
-            // 第 9 行：任务名称 / 读取相机范围
-            y = 12 + 9 * RowH;
-            host.Controls.Add(new UILabel { Text = "任务名称", Location = new Point(colA, y + 5), Size = new Size(70, 24), TextAlign = ContentAlignment.MiddleLeft });
-            m_txtTaskName = new UITextBox { Name = "m_txtTaskName", Location = new Point(colA + 72, y), Size = new Size(190, 29), Text = "采样任务" };
-            host.Controls.Add(m_txtTaskName);
-            m_btnReadRange = NewButton("m_btnReadRange", "读取相机范围", colB, y, 130);
-            m_btnReadRange.FillColor = Color.FromArgb(120, 125, 132);
-            m_btnReadRange.Click += (s, e) => ReadCameraRange();
-            host.Controls.Add(m_btnReadRange);
-
-            // 第 10 行：操作按钮组（分两行，避免拥挤）
-            y = 12 + 10 * RowH;
-            m_btnSaveConfig = NewButton("m_btnSaveConfig", "保存配置", colA, y, 112);
+            // 第 12 行：操作按钮组（4 个等宽按钮，占满整行）
+            y = 12 + 12 * RowH;
+            m_btnSaveConfig = NewButton("m_btnSaveConfig", "保存配置", colA, y, 140);
             m_btnSaveConfig.Click += (s, e) => SaveConfigFromUi();
-            m_btnSingle = NewButton("m_btnSingle", "单张试拍", colA + 120, y, 112);
+            m_btnSingle = NewButton("m_btnSingle", "单张试拍", colA + 148, y, 140);
             m_btnSingle.Click += (s, e) => SingleShot();
-            m_btnStart = NewButton("m_btnStart", "开始采样", colA + 240, y, 130);
+            m_btnStart = NewButton("m_btnStart", "开始采样", colA + 296, y, 140);
             m_btnStart.FillColor = Color.FromArgb(22, 155, 81);
             m_btnStart.Click += (s, e) => StartSampling();
-            m_btnStop = NewButton("m_btnStop", "停止", colA + 378, y, 90);
+            m_btnStop = NewButton("m_btnStop", "停止", colA + 444, y, 140);
             m_btnStop.FillColor = Color.FromArgb(230, 80, 80);
             m_btnStop.Enabled = false;
             m_btnStop.Click += (s, e) => StopSampling();
@@ -320,12 +345,355 @@ namespace GainExposureSampler.UI
             host.Controls.Add(m_btnStart);
             host.Controls.Add(m_btnStop);
 
-            // 计划与相机能力提示（宽度适配 600 内容区）
-            m_labPlan = new UILabel { Name = "m_labPlan", Location = new Point(colA, 12 + 11 * RowH), Size = new Size(590, 24), ForeColor = Color.DodgerBlue, Text = "计划张数：-" };
+            // 第 13 行：计划张数提示
+            m_labPlan = new UILabel { Name = "m_labPlan", Location = new Point(colA, 12 + 13 * RowH), Size = new Size(590, 24), ForeColor = Color.DodgerBlue, Text = "计划张数：-" };
             host.Controls.Add(m_labPlan);
-            m_labAbility = new UILabel { Name = "m_labAbility", Location = new Point(colA, 12 + 11 * RowH + 26), Size = new Size(590, 24), ForeColor = Color.Gray, Text = "相机能力：未读取（打开相机后自动读取）" };
-            host.Controls.Add(m_labAbility);
+
+            // 持续软触发的曝光/增益与采样任务曝光下限/增益下限双向同步
+            m_txtMinExp.TextChanged += (s, e) => { if (m_txtSoftExp != null && m_txtSoftExp.Text != m_txtMinExp.Text) m_txtSoftExp.Text = m_txtMinExp.Text; };
+            m_txtMinGain.TextChanged += (s, e) => { if (m_txtSoftGain != null && m_txtSoftGain.Text != m_txtMinGain.Text) m_txtSoftGain.Text = m_txtMinGain.Text; };
+
+            BuildSoftTriggerPanel(m_pageSoftLive);
+            BuildSystemPanel(m_pageSystem);
+            BuildVidiPanel(m_pageVidi);
         }
+
+        /// <summary>
+        /// 基础系统参数标签页：集中存放「存图路径」与「存图设置」（JPEG 质量 / 遍历顺序 /
+        /// 图像通道 / 磁盘下限 / 存图格式）。均为静态配置，不占用相机，与采样任务、持续软触发并列。
+        /// </summary>
+        void BuildSystemPanel(TabPage page)
+        {
+            UIPanel host = new UIPanel { Dock = DockStyle.Fill };
+            page.Controls.Add(host);
+
+            const int labelW = 92, boxW = 150;
+            int colA = 10, colB = 306;   // 与采样任务页一致的两列布局
+
+            // ===== 存图路径 =====
+            host.Controls.Add(new UILabel
+            {
+                Text = "存图路径",
+                Location = new Point(colA, 12 + 0 * RowH + 5),
+                Size = new Size(labelW, 24),
+                Font = new Font("微软雅黑", 10.5F, FontStyle.Bold),
+                ForeColor = Color.SteelBlue,
+                TextAlign = ContentAlignment.MiddleLeft
+            });
+
+            // 存图位置：路径显示扩充到 2 行（跨两列宽度），打开按钮独立一行
+            int y = 12 + 1 * RowH;
+            host.Controls.Add(new UILabel { Text = "存图位置", Location = new Point(colA, y + 5), Size = new Size(labelW, 24), TextAlign = ContentAlignment.MiddleLeft });
+            m_labSavePath = new UILabel
+            {
+                Name = "m_labSavePath",
+                Location = new Point(colA + labelW, y),
+                Size = new Size(470, 48),
+                Text = AppPaths.Info.ImageDirectory,
+                ForeColor = Color.DimGray,
+                TextAlign = ContentAlignment.TopLeft,
+                AutoSize = false
+            };
+            host.Controls.Add(m_labSavePath);
+
+            // 打开存图路径：独立一行
+            y = 12 + 3 * RowH;
+            m_btnOpenSaveDir = NewButton("m_btnOpenSaveDir", "打开存图路径", colA, y, 130);
+            m_btnOpenSaveDir.FillColor = Color.FromArgb(120, 125, 132);
+            m_btnOpenSaveDir.Click += (s, e) => OpenSaveDir();
+            host.Controls.Add(m_btnOpenSaveDir);
+
+            // ===== 存图设置 =====
+            host.Controls.Add(new UILabel
+            {
+                Text = "存图设置",
+                Location = new Point(colA, 12 + 4 * RowH + 5),
+                Size = new Size(labelW, 24),
+                Font = new Font("微软雅黑", 10.5F, FontStyle.Bold),
+                ForeColor = Color.SteelBlue,
+                TextAlign = ContentAlignment.MiddleLeft
+            });
+
+            // 第 5 行：JPEG 质量 / 遍历顺序
+            m_txtJpegQuality = AddParam(host, "JPEG 质量", colA, labelW, boxW, 5, false);
+            m_cmbOrder = AddComboWide(host, "遍历顺序", colB, labelW, boxW, 5, "增益外层", "曝光外层");
+            // 第 6 行：图像通道 / 磁盘下限
+            m_cmbChannel = AddComboWide(host, "图像通道", colA, labelW, boxW, 6, ImageChannelModeText.Items);
+            m_cmbChannel.SelectedIndex = 0;
+            m_cmbChannel.DropDownStyle = UIDropDownStyle.DropDownList;
+            m_txtDisk = AddParam(host, "磁盘下限 MB", colB, labelW, boxW, 6, false);
+            // 第 7 行：存图格式
+            m_cmbFormat = AddComboWide(host, "存图格式", colA, labelW, boxW, 7, "BMP", "PNG", "JPEG", "TIFF");
+        }
+
+        /// <summary>
+        /// VIDI 识别标签页：提供打开独立 VIDI 模型识别窗口的入口（单实例、非模态，
+        /// 识别不占用相机，可在采样进行中同时识别已落盘的图片）。
+        /// </summary>
+        void BuildVidiPanel(TabPage page)
+        {
+            UIPanel host = new UIPanel { Dock = DockStyle.Fill };
+            page.Controls.Add(host);
+
+            UILabel lab = new UILabel
+            {
+                Text = "对已采集的图片进行 VIN 码批量识别与校验。\r\n点击下方按钮打开独立的识别窗口（默认全屏）。",
+                Location = new Point(16, 24),
+                Size = new Size(560, 48),
+                ForeColor = Color.Gray,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            host.Controls.Add(lab);
+
+            UIButton btnVidi = NewButton("m_btnVidi", "打开 VIDI 识别", 16, 96, 160);
+            btnVidi.FillColor = Color.FromArgb(48, 110, 190);
+            btnVidi.Click += (s, e) => OpenVidiRecognition();
+            host.Controls.Add(btnVidi);
+        }
+
+        #region 持续软触发
+
+        /// <summary>
+        /// 持续软触发标签页：手动点击「启动软触发」后循环软触发采帧并实时刷新预览，
+        /// 全程不保存图片；运行中修改曝光/增益立即生效（下一帧前下发相机）。
+        /// </summary>
+        void BuildSoftTriggerPanel(TabPage page)
+        {
+            UIPanel host = new UIPanel { Dock = DockStyle.Fill };
+            page.Controls.Add(host);
+
+            const int labelW = 92, boxW = 150;
+            int colA = 10, colB = 306;   // 与采样任务页保持一致的两列布局
+
+            // 第 0 行：曝光值 / 增益值（运行中修改实时生效）
+            m_txtSoftExp = AddParam(host, "曝光值 μs", colA, labelW, boxW, 0, true);
+            m_txtSoftGain = AddParam(host, "增益值 dB", colB, labelW, boxW, 0, true);
+            // 第 1 行：稳定延时 / 触发间隔
+            m_txtSoftSettle = AddParam(host, "稳定延时 ms", colA, labelW, boxW, 1, false);
+            m_txtSoftInterval = AddParam(host, "触发间隔 ms", colB, labelW, boxW, 1, false);
+            m_txtSoftExp.Text = "1000";
+            m_txtSoftGain.Text = "0";
+            m_txtSoftSettle.Text = "50";
+            m_txtSoftInterval.Text = "100";
+            m_txtSoftExp.TextChanged += OnSoftParamChanged;
+            m_txtSoftGain.TextChanged += OnSoftParamChanged;
+            m_txtSoftSettle.TextChanged += OnSoftParamChanged;
+            m_txtSoftInterval.TextChanged += OnSoftParamChanged;
+            // 软触发曝光/增益反向同步到采样任务曝光下限/增益下限
+            m_txtSoftExp.TextChanged += (s, e) => { if (m_txtMinExp != null && m_txtMinExp.Text != m_txtSoftExp.Text) m_txtMinExp.Text = m_txtSoftExp.Text; };
+            m_txtSoftGain.TextChanged += (s, e) => { if (m_txtMinGain != null && m_txtMinGain.Text != m_txtSoftGain.Text) m_txtMinGain.Text = m_txtSoftGain.Text; };
+
+            // 第 2 行：启动 / 停止 + 输出通道（彩色相机可选，运行中实时切换）
+            int y = 12 + 3 * RowH;
+            m_btnSoftStart = NewButton("m_btnSoftStart", "启动软触发", colA, y, 130);
+            m_btnSoftStart.FillColor = Color.FromArgb(22, 155, 81);
+            m_btnSoftStart.Click += (s, e) => StartSoftLive();
+            m_btnSoftStop = NewButton("m_btnSoftStop", "停止", colA + 140, y, 90);
+            m_btnSoftStop.FillColor = Color.FromArgb(230, 80, 80);
+            m_btnSoftStop.Enabled = false;
+            m_btnSoftStop.Click += (s, e) => StopSoftLive();
+            host.Controls.Add(m_btnSoftStart);
+            host.Controls.Add(m_btnSoftStop);
+            m_cmbSoftChannel = AddCombo(host, "输出通道", colB, 2, ImageChannelModeText.Items);
+            m_cmbSoftChannel.SelectedIndex = 0;
+            m_cmbSoftChannel.DropDownStyle = UIDropDownStyle.DropDownList;
+            m_cmbSoftChannel.SelectedIndexChanged += (s, e) =>
+            {
+                // 运行中切换通道：立即生效（下一帧预览即按新通道输出）
+                if (m_softLive != null && m_softLive.IsRunning)
+                    m_softLive.Channel = ImageChannelModeText.FromIndex(m_cmbSoftChannel.SelectedIndex);
+            };
+
+            // 第 3 行：运行状态
+            m_labSoftStatus = new UILabel
+            {
+                Name = "m_labSoftStatus",
+                Location = new Point(colA, 12 + 4 * RowH),
+                Size = new Size(590, 24),
+                ForeColor = Color.DodgerBlue,
+                Text = "空闲（未启动）"
+            };
+            host.Controls.Add(m_labSoftStatus);
+
+            // 第 4 行起：功能说明
+            host.Controls.Add(new UILabel
+            {
+                Name = "lab_soft_note",
+                Location = new Point(colA, 12 + 5 * RowH),
+                Size = new Size(590, 100),
+                ForeColor = Color.DimGray,
+                Text = "说明：启动后以软触发方式持续采帧并实时刷新预览，不保存任何图片。\r\n运行中修改曝光/增益立即生效（下一帧触发前下发给相机）。\r\n本功能与采样任务互斥：任一功能运行期间无法切换标签页。"
+            });
+        }
+
+        /// <summary>
+        /// 标签页互斥：采样任务运行中禁止进入「持续软触发」页，
+        /// 持续软触发运行中禁止切回「采样任务」页。
+        /// </summary>
+        void Tabs_Selecting(object sender, TabControlCancelEventArgs e)
+        {
+            if (e.TabPage == m_pageSoftLive && m_engine != null && m_engine.IsRunning)
+            {
+                e.Cancel = true;
+                UIMessageTip.ShowWarning("采样任务运行中，请先停止任务再使用持续软触发");
+            }
+            else if (e.TabPage == m_pageSample && m_softLive != null && m_softLive.IsRunning)
+            {
+                e.Cancel = true;
+                UIMessageTip.ShowWarning("持续软触发运行中，请先停止软触发再切换到采样任务");
+            }
+        }
+
+        /// <summary>解析软触发页四个输入值（失败时弹提示并返回 false）</summary>
+        bool TryCollectSoftParams(out double exp, out double gain, out int settle, out int interval)
+        {
+            exp = gain = 0;
+            settle = interval = 0;
+            if (!double.TryParse(m_txtSoftExp.Text.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out exp) || exp <= 0)
+            {
+                UIMessageTip.ShowWarning("曝光值必须是大于 0 的数字（μs）");
+                return false;
+            }
+            if (!double.TryParse(m_txtSoftGain.Text.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out gain) || gain < 0)
+            {
+                UIMessageTip.ShowWarning("增益值必须是不小于 0 的数字（dB）");
+                return false;
+            }
+            if (!int.TryParse(m_txtSoftSettle.Text.Trim(), out settle) || settle < 0)
+            {
+                UIMessageTip.ShowWarning("稳定延时必须是不小于 0 的整数（ms）");
+                return false;
+            }
+            if (!int.TryParse(m_txtSoftInterval.Text.Trim(), out interval) || interval < 0)
+            {
+                UIMessageTip.ShowWarning("触发间隔必须是不小于 0 的整数（ms）");
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>启动持续软触发：切软触发模式 → 后台循环采帧（仅预览，不存图）</summary>
+        void StartSoftLive()
+        {
+            if (m_softLive != null && m_softLive.IsRunning) return;
+            if (m_engine != null && m_engine.IsRunning)
+            {
+                UIMessageTip.ShowWarning("采样任务运行中，请先停止任务");
+                return;
+            }
+            if (!m_device.IsOpen)
+            {
+                UIMessageTip.ShowWarning("请先打开相机");
+                return;
+            }
+            double exp, gain;
+            int settle, interval;
+            if (!TryCollectSoftParams(out exp, out gain, out settle, out interval)) return;
+
+            // 连续预览定时器与软触发会抢帧，先停掉
+            m_liveTimer.Stop();
+            m_device.ApplyTriggerMode("Software");
+
+            m_softLive = new SoftTriggerEngine(m_device);
+            m_softLive.ExposureUs = exp;
+            m_softLive.GainDb = gain;
+            m_softLive.SettleMs = settle;
+            m_softLive.IntervalMs = interval;
+            // 输出通道：黑白相机固定原样，彩色相机按界面选择（运行中可切换）
+            m_softLive.Channel = m_device.IsColorCamera
+                ? ImageChannelModeText.FromIndex(m_cmbSoftChannel.SelectedIndex)
+                : ImageChannelMode.Color;
+            m_softLive.FrameReady += OnSoftFrame;
+            m_softLive.Finished += OnSoftLiveFinished;
+            string msg;
+            if (!m_softLive.Start(out msg))
+            {
+                m_softLive = null;
+                UIMessageBox.ShowWarning(msg);
+                return;
+            }
+
+            m_btnSoftStart.Enabled = false;
+            m_btnSoftStop.Enabled = true;
+            // 与采样任务互斥：软触发期间禁用采样侧与相机操作
+            m_btnStart.Enabled = false;
+            m_btnSingle.Enabled = false;
+            m_btnOpen.Enabled = false;
+            m_btnRefresh.Enabled = false;
+            m_labSoftStatus.Text = "运行中……";
+            Log.Info(string.Format("持续软触发已启动：曝光 {0} μs / 增益 {1} dB / 间隔 {2} ms（不存图）",
+                TrimNum(exp), TrimNum(gain), interval));
+        }
+
+        /// <summary>停止持续软触发（当前帧处理完后退出）</summary>
+        void StopSoftLive()
+        {
+            if (m_softLive != null) m_softLive.Stop();
+            m_btnSoftStop.Enabled = false;
+        }
+
+        /// <summary>软触发参数输入实时下发：界面一改，下一帧前即生效</summary>
+        void OnSoftParamChanged(object sender, EventArgs e)
+        {
+            if (m_softLive == null) return;
+            double d;
+            if (double.TryParse(m_txtSoftExp.Text.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d > 0)
+                m_softLive.ExposureUs = d;
+            if (double.TryParse(m_txtSoftGain.Text.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d >= 0)
+                m_softLive.GainDb = d;
+            int i;
+            if (int.TryParse(m_txtSoftSettle.Text.Trim(), out i) && i >= 0) m_softLive.SettleMs = i;
+            if (int.TryParse(m_txtSoftInterval.Text.Trim(), out i) && i >= 0) m_softLive.IntervalMs = i;
+        }
+
+        /// <summary>预览帧回调（后台线程触发）：转 UI 线程显示，显示完释放位图</summary>
+        void OnSoftFrame(Bitmap bmp)
+        {
+            Action done = () =>
+            {
+                if (bmp != null) { ShowPreview(bmp); bmp.Dispose(); }
+            };
+            try { BeginInvoke(done); }
+            catch { if (bmp != null) bmp.Dispose(); }
+        }
+
+        /// <summary>软触发结束回调（后台线程触发）→ UI 线程恢复控件与相机触发模式</summary>
+        void OnSoftLiveFinished()
+        {
+            try { BeginInvoke(new Action(OnSoftLiveDone)); } catch { }
+        }
+
+        void OnSoftLiveDone()
+        {
+            m_btnSoftStart.Enabled = true;
+            m_btnSoftStop.Enabled = false;
+            m_btnStart.Enabled = true;
+            m_btnSingle.Enabled = true;
+            m_btnOpen.Enabled = true;
+            m_btnRefresh.Enabled = true;
+            SoftTriggerStats st = m_softLive != null ? m_softLive.Snapshot() : null;
+            m_labSoftStatus.Text = st != null
+                ? string.Format("已停止：共采 {0} 帧，失败 {1}，耗时 {2:0.0} 秒（未存图）", st.Frames, st.Errors, st.Elapsed.TotalSeconds)
+                : "已停止";
+            m_softLive = null;
+            // 恢复采样任务页所选的触发方式与连续预览定时器
+            if (m_device.IsOpen)
+            {
+                string mode = m_cmbTrigger.SelectedIndex == 1 ? "Continuous" : "Software";
+                m_device.ApplyTriggerMode(mode);
+                m_liveTimer.Enabled = mode == "Continuous";
+            }
+        }
+
+        /// <summary>等待软触发工作线程退出（最多约 3.5 秒，相机操作前调用防并发）</summary>
+        void WaitSoftLiveExit()
+        {
+            Stopwatch sw = Stopwatch.StartNew();
+            while (m_softLive != null && m_softLive.IsRunning && sw.ElapsedMilliseconds < 3500)
+                System.Threading.Thread.Sleep(20);
+        }
+
+        #endregion
 
         void BuildPreviewPanel(UITitlePanel panel)
         {
@@ -375,6 +743,12 @@ namespace GainExposureSampler.UI
         UIButton NewButton(string name, string text, int x, int y, int w)
         {
             return new UIButton { Name = name, Text = text, Location = new Point(x, y), Size = new Size(w, 32), Radius = 4 };
+        }
+
+        /// <summary>创建一条 1px 高的水平分隔线（浅灰），用于参数分组隔离</summary>
+        UIPanel HLine(int x, int y, int w)
+        {
+            return new UIPanel { Location = new Point(x, y), Size = new Size(w, 1), FillColor = Color.FromArgb(205, 205, 205), Radius = 0 };
         }
 
         /// <summary>添加“标签 + 数值输入框”（row 为行号，从 0 起；allowDecimal 决定是否允许小数）</summary>
@@ -427,6 +801,30 @@ namespace GainExposureSampler.UI
 
         #endregion
 
+        /// <summary>添加“标签 + 下拉框”（与 AddParam 同宽：label 92 + box 150，保证填写框与数值输入框尺寸一致）</summary>
+        UIComboBox AddComboWide(Control host, string label, int x, int labelW, int boxW, int row, params string[] items)
+        {
+            int y = 12 + row * RowH;
+            host.Controls.Add(new UILabel
+            {
+                Name = "lab_" + label,
+                Text = label,
+                Location = new Point(x, y + 5),
+                Size = new Size(labelW, 24),
+                TextAlign = ContentAlignment.MiddleLeft
+            });
+            UIComboBox cmb = new UIComboBox
+            {
+                Name = "cmb_" + label,
+                Location = new Point(x + labelW, y),
+                Size = new Size(boxW, 29),
+                DropDownStyle = UIDropDownStyle.DropDownList
+            };
+            cmb.Items.AddRange(items);
+            host.Controls.Add(cmb);
+            return cmb;
+        }
+
         #region 配置 ↔ 界面
 
         void ApplyConfigToUi()
@@ -437,6 +835,9 @@ namespace GainExposureSampler.UI
             m_txtMinGain.Text = Dbl(m_config.MinGain);
             m_txtMaxGain.Text = Dbl(m_config.MaxGain);
             m_txtStepGain.Text = Dbl(m_config.GainStep);
+            // 持续软触发的曝光/增益初始值同步自采样任务曝光下限/增益下限
+            m_txtSoftExp.Text = Dbl(m_config.MinExposure);
+            m_txtSoftGain.Text = Dbl(m_config.MinGain);
             m_txtInterval.Text = m_config.CaptureIntervalMs.ToString();
             m_txtSettle.Text = m_config.ParameterSettleMs.ToString();
             m_txtTimeout.Text = m_config.GrabTimeoutMs.ToString();
@@ -448,6 +849,7 @@ namespace GainExposureSampler.UI
             m_cmbFormat.SelectedIndex = (int)m_config.ImageFormat;
             m_cmbTrigger.SelectedIndex = string.Equals(m_config.TriggerMode, "Continuous", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
             m_cmbOrder.SelectedIndex = m_config.GainFirstOrder ? 0 : 1;
+            m_cmbChannel.SelectedIndex = Math.Max(0, Math.Min(ImageChannelModeText.Items.Length - 1, m_config.ImageChannelIndex));
             m_chkActualName.Checked = m_config.UseActualValueInFileName;
             UpdatePlanHint();
         }
@@ -489,6 +891,7 @@ namespace GainExposureSampler.UI
             c.ImageFormat = (OutputImageFormat)Math.Max(0, m_cmbFormat.SelectedIndex);
             c.TriggerMode = m_cmbTrigger.SelectedIndex == 1 ? "Continuous" : "Software";
             c.GainFirstOrder = m_cmbOrder.SelectedIndex != 1;
+            c.ImageChannelIndex = Math.Max(0, m_cmbChannel.SelectedIndex);
             c.UseActualValueInFileName = m_chkActualName.Checked;
             c.CameraSerialNumber = m_config.CameraSerialNumber;
             c.CameraModel = m_config.CameraModel;
@@ -512,7 +915,12 @@ namespace GainExposureSampler.UI
 
         static string Dbl(double v)
         {
-            return v.ToString("0.###", CultureInfo.InvariantCulture);
+            // 截断到 3 位小数（不四舍五入）：整数去小数显示（如 0、1000），
+            // 非整数固定 3 位小数（如 0.100），0 直接显示为 0。
+            decimal d = (decimal)v;
+            decimal t = decimal.Truncate(d * 1000m) / 1000m;
+            if (t == decimal.Truncate(t)) return t.ToString("0", CultureInfo.InvariantCulture);
+            return t.ToString("0.000", CultureInfo.InvariantCulture);
         }
 
         /// <summary>数值转文件名片段（小数点转下划线，去掉多余 0），用于 YY-MM-DD-HH-MM-SS-曝光-增益 命名</summary>
@@ -578,17 +986,15 @@ namespace GainExposureSampler.UI
             m_cameras.Clear();
             m_cameras.AddRange(found);
 
-            // 重建顶部相机列表（多台时右侧自动出现竖向滚动条）
+            // 重建顶部相机列表（仅 序号/Model/Serial，多台时右侧自动出现竖向滚动条）
             m_camList.ClearRows();
             foreach (CameraInfo c in found)
             {
                 m_camList.AddRow(new object[]
                 {
                     c.Index + 1,
-                    c.LinkTypeText,
                     c.Model,
-                    Clamp(c.SerialNumber, SerialMaxChars),
-                    c.LinkType == CameraLinkType.GigE ? c.IpAddress : "-"
+                    Clamp(c.SerialNumber, SerialMaxChars)
                 });
             }
             Log.Info(string.Format("相机枚举完成：共发现 {0} 台设备", found.Count));
@@ -631,7 +1037,8 @@ namespace GainExposureSampler.UI
         }
 
         /// <summary>
-        /// 列表选中变化：在下方详情区按 Index / IP / Model / Type / Serial 顺序展示。
+        /// 列表选中变化：在下方详情区按 DetailNames 顺序逐行展示
+        /// （INDEX/设备名称/物理地址/设备型号/序列号/IP/掩码/网关/厂商/设备版本）。
         /// </summary>
         void OnCameraSelected()
         {
@@ -641,21 +1048,25 @@ namespace GainExposureSampler.UI
                 ClearCameraDetail();
                 return;
             }
-            // 详情顺序：Index、IP、Model、Type、Serial（Serial 最多 20 字符）
             SetDetail(0, (c.Index + 1).ToString());
-            SetDetail(1, c.LinkType == CameraLinkType.GigE ? c.IpAddress : "-");
-            SetDetail(2, c.Model);
-            SetDetail(3, c.LinkTypeText);
+            SetDetail(1, c.DeviceName);
+            SetDetail(2, c.MacAddress);
+            SetDetail(3, c.Model);
             SetDetail(4, Clamp(c.SerialNumber, SerialMaxChars));
+            SetDetail(5, c.LinkType == CameraLinkType.GigE ? c.IpAddress : "-");
+            SetDetail(6, c.LinkType == CameraLinkType.GigE ? c.SubNetMask : "-");
+            SetDetail(7, c.LinkType == CameraLinkType.GigE ? c.Gateway : "-");
+            SetDetail(8, c.Manufacturer);
+            SetDetail(9, c.DeviceVersion);
 
             m_labCamera.Text = string.Format("已选：{0}  SN:{1}  {2}",
-                c.Model, Clamp(c.SerialNumber, SerialMaxChars), c.LinkTypeText);
+                c.Model, Clamp(c.SerialNumber, SerialMaxChars), c.DeviceName);
         }
 
         void SetDetail(int index, string value)
         {
             if (index >= 0 && index < m_detailValues.Length && m_detailValues[index] != null)
-                m_detailValues[index].Text = string.IsNullOrEmpty(value) ? "-" : value;
+                m_detailValues[index].Text = DetailNames[index] + "：" + (string.IsNullOrEmpty(value) ? "-" : value);
         }
 
         void OpenSelectedCamera()
@@ -669,6 +1080,11 @@ namespace GainExposureSampler.UI
             if (m_engine != null && m_engine.IsRunning)
             {
                 UIMessageTip.ShowWarning("采样任务运行中，请先停止");
+                return;
+            }
+            if (m_softLive != null && m_softLive.IsRunning)
+            {
+                UIMessageTip.ShowWarning("持续软触发运行中，请先停止");
                 return;
             }
             if (m_device.IsOpen && m_device.Info != null && m_device.Info.SerialNumber == c.SerialNumber)
@@ -708,6 +1124,12 @@ namespace GainExposureSampler.UI
         void CloseCamera()
         {
             if (m_engine != null && m_engine.IsRunning) StopSampling();
+            if (m_softLive != null && m_softLive.IsRunning)
+            {
+                m_softLive.Stop();
+                // 给工作线程一点时间退出取图（最多约 3.5 秒），避免与关设备并发
+                WaitSoftLiveExit();
+            }
             m_liveTimer.Stop();
             m_device.Close();
             m_labCamera.Text = "相机已关闭";
@@ -721,8 +1143,20 @@ namespace GainExposureSampler.UI
                 return;
             }
             m_device.ReadParameterRanges();
-            m_labAbility.Text = string.Format("相机能力：曝光 {0} μs   增益 {1} dB", m_device.ExposureRange, m_device.GainRange);
-            Log.Info(string.Format("相机参数范围：曝光 {0} μs，增益 {1} dB", m_device.ExposureRange, m_device.GainRange));
+            m_labExpRange.Text = string.Format("曝光允许范围：{0} μs", m_device.ExposureRange);
+            m_labGainRange.Text = string.Format("增益允许范围：{0} dB", m_device.GainRange);
+            Log.Info(string.Format("相机参数范围：曝光 {0} μs，增益 {1} dB，{2}（像素格式 {3}）",
+                m_device.ExposureRange, m_device.GainRange,
+                m_device.IsColorCamera ? "彩色相机" : "黑白相机", m_device.CameraPixelFormatText));
+            // 通道选择仅对彩色相机开放；黑白相机固定原样灰度输出
+            m_cmbChannel.Enabled = m_device.IsColorCamera;
+            m_cmbSoftChannel.Enabled = m_device.IsColorCamera;
+            if (!m_device.IsColorCamera)
+            {
+                m_cmbChannel.SelectedIndex = 0;
+                m_cmbSoftChannel.SelectedIndex = 0;
+                if (m_softLive != null && m_softLive.IsRunning) m_softLive.Channel = ImageChannelMode.Color;
+            }
         }
 
         /// <summary>
@@ -817,6 +1251,11 @@ namespace GainExposureSampler.UI
         /// </summary>
         void SingleShot()
         {
+            if (m_softLive != null && m_softLive.IsRunning)
+            {
+                UIMessageTip.ShowWarning("持续软触发运行中，请先停止软触发");
+                return;
+            }
             string msg;
             if (!CollectConfigFromUi(out msg))
             {
@@ -887,6 +1326,11 @@ namespace GainExposureSampler.UI
 
         void StartSampling()
         {
+            if (m_softLive != null && m_softLive.IsRunning)
+            {
+                UIMessageTip.ShowWarning("持续软触发运行中，请先停止软触发");
+                return;
+            }
             string msg;
             if (!CollectConfigFromUi(out msg))
             {
@@ -929,6 +1373,25 @@ namespace GainExposureSampler.UI
             m_btnStop.Enabled = false;
         }
 
+        // ===== VIDI 识别 =====
+        VidiRecognitionForm m_vidiForm;
+
+        /// <summary>
+        /// 打开 VIDI 识别窗口（单实例）：已打开则激活，不重复创建。
+        /// 窗口为非模态，可在采样进行中同时识别已落盘的图片（识别不占用相机）。
+        /// </summary>
+        void OpenVidiRecognition()
+        {
+            if (m_vidiForm != null && !m_vidiForm.IsDisposed)
+            {
+                if (m_vidiForm.WindowState == FormWindowState.Minimized) m_vidiForm.WindowState = FormWindowState.Normal;
+                m_vidiForm.Activate();
+                return;
+            }
+            m_vidiForm = new VidiRecognitionForm();
+            m_vidiForm.Show(this);
+        }
+
         void OnEngineProgress(SampleProgress p)
         {
             try { BeginInvoke(new Action(() => RenderProgress(p))); } catch { }
@@ -954,6 +1417,7 @@ namespace GainExposureSampler.UI
             m_btnSingle.Enabled = true;
             m_btnOpen.Enabled = true;
             m_btnRefresh.Enabled = true;
+            m_btnSoftStart.Enabled = true;
             m_liveTimer.Enabled = m_device.IsOpen && m_cmbTrigger.SelectedIndex == 1;
         }
 
@@ -977,6 +1441,14 @@ namespace GainExposureSampler.UI
                 while (m_logQueue.Count > 0 && batch.Count < 80) batch.Add(m_logQueue.Dequeue());
             }
             if (batch.Count > 0) AppendLog(batch);
+
+            // 持续软触发状态条刷新（未运行时不动，避免覆盖「已停止」统计）
+            if (m_softLive != null && m_softLive.IsRunning && m_labSoftStatus != null)
+            {
+                SoftTriggerStats st = m_softLive.Snapshot();
+                m_labSoftStatus.Text = string.Format("运行中：已采 {0} 帧  失败 {1}  帧率 {2:0.0} fps  当前曝光 {3} μs  增益 {4} dB",
+                    st.Frames, st.Errors, st.Fps, Dbl(st.AppliedExposure), Dbl(st.AppliedGain));
+            }
         }
 
         void AppendLog(List<Log.UiLogEntry> entries)
@@ -1004,6 +1476,16 @@ namespace GainExposureSampler.UI
 
         void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
+            if (m_softLive != null && m_softLive.IsRunning)
+            {
+                if (UIMessageBox.ShowAsk("持续软触发正在运行，确定退出吗？（当前帧处理完后停止）") == false)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                m_softLive.Stop();
+                WaitSoftLiveExit();
+            }
             if (m_engine != null && m_engine.IsRunning)
             {
                 if (UIMessageBox.ShowAsk("采样任务正在运行，确定退出吗？（当前这张拍完后停止）") == false)
@@ -1013,6 +1495,12 @@ namespace GainExposureSampler.UI
                 }
                 m_engine.Cancel();
                 System.Threading.Thread.Sleep(400);
+            }
+            // 识别窗口若仍开着，先让它走自己的关闭流程（识别中会询问并等待导出完成）
+            if (m_vidiForm != null && !m_vidiForm.IsDisposed)
+            {
+                m_vidiForm.Close();
+                if (!m_vidiForm.IsDisposed) { e.Cancel = true; return; }
             }
             Log.UiLogPublished -= OnLogPublished;
             if (m_liveTimer != null) m_liveTimer.Stop();

@@ -1,3 +1,5 @@
 ﻿<Weavers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="FodyWeavers.xsd">
-  <Costura />
+  <!-- ViDi 程序集依赖安装目录的原生运行库，不能内嵌（运行时由 VidiRuntime 按需解析）；
+       System.IO.Compression* 为 .NET Framework 自带程序集，无需内嵌。 -->
+  <Costura ExcludeAssemblies="ViDi.NET;ViDi.NET.Base;ViDi.NET.Common;ViDi.NET.Data;ViDi.NET.Extensions;ViDi.NET.Interfaces;ViDi.NET.Local;ViDi.NET.Logging;WibuCmNET;System.IO.Compression;System.IO.Compression.FileSystem" />
 </Weavers>

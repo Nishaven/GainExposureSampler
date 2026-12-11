@@ -40,6 +40,19 @@ namespace GainExposureSampler.Core
             return type == MvGvspPixelType.PixelType_Gvsp_Mono8;
         }
 
+        /// <summary>
+        /// 是否为彩色像素格式（Bayer / YUV / RGB / YCoCg 系列）。
+        /// 用于打开相机时按规格识别彩色/黑白，决定通道选择是否可用。
+        /// </summary>
+        public static bool IsColor(MvGvspPixelType type)
+        {
+            string name = Name(type);
+            return name.IndexOf("Bayer", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Yuv", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("RGB", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("YCoCg", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         /// <summary>界面输出格式 → SDK 保存类型</summary>
         public static MV_SAVE_IAMGE_TYPE ToSaveType(OutputImageFormat format)
         {

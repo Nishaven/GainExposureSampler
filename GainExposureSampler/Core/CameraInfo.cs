@@ -45,6 +45,17 @@ namespace GainExposureSampler.Core
         public string DeviceVersion { get; set; } = string.Empty;
         /// <summary>IP 地址（仅 GigE）</summary>
         public string IpAddress { get; set; } = string.Empty;
+        /// <summary>子网掩码（仅 GigE，来自相机网络配置）</summary>
+        public string SubNetMask { get; set; } = string.Empty;
+        /// <summary>网关（仅 GigE，来自相机网络配置）</summary>
+        public string Gateway { get; set; } = string.Empty;
+        /// <summary>设备 MAC 物理地址（来自设备信息结构）</summary>
+        public string MacAddress { get; set; } = string.Empty;
+        /// <summary>
+        /// 设备名称：以本机以太网连接命名匹配（相机 IP 与某网卡同网段时取该网卡连接名）；
+        /// 无法匹配（经交换机/路由转发、或非网口相机）时显示「交换机协议联入」。
+        /// </summary>
+        public string DeviceName { get; set; } = string.Empty;
         /// <summary>当前像素格式（打开设备后刷新）</summary>
         public string PixelFormat { get; set; } = string.Empty;
         /// <summary>图像宽（打开设备后刷新）</summary>
@@ -81,6 +92,47 @@ namespace GainExposureSampler.Core
                 if (string.IsNullOrEmpty(name)) name = "相机" + Index;
                 return string.IsNullOrEmpty(SerialNumber) ? name : name + " [" + SerialNumber + "]";
             }
+        }
+
+        /// <summary>
+        /// 按相机 IP 匹配本机网卡连接名（如「以太网」「以太网 2」，即本机对该网口的命名）：
+        /// 遍历本机各网卡的 IPv4 单播地址，相机 IP 与网卡 IP 同网段即视为直连该网卡。
+        /// 匹配不到（相机经交换机接入且网段不同、或相机无 IP）返回 null。
+        /// </summary>
+        public static string ResolveAdapterName(string cameraIp)
+        {
+            if (string.IsNullOrEmpty(cameraIp)) return null;
+            try
+            {
+                System.Net.IPAddress cam;
+                if (!System.Net.IPAddress.TryParse(cameraIp, out cam)) return null;
+                foreach (System.Net.NetworkInformation.NetworkInterface nic in
+                    System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (nic.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback
+                        || nic.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                    System.Net.NetworkInformation.IPInterfaceProperties props = nic.GetIPProperties();
+                    if (props == null) continue;
+                    foreach (System.Net.NetworkInformation.UnicastIPAddressInformation ua in props.UnicastAddresses)
+                    {
+                        if (ua.Address == null || ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                        int prefix = ua.PrefixLength;
+                        if (prefix < 0 || prefix > 32) continue;
+                        uint mask = prefix == 0 ? 0 : (uint)(0xFFFFFFFF << (32 - prefix));
+                        uint camU = IpToUint(cam);
+                        uint nicU = IpToUint(ua.Address);
+                        if ((camU & mask) == (nicU & mask)) return nic.Name;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        static uint IpToUint(System.Net.IPAddress a)
+        {
+            byte[] b = a.GetAddressBytes();
+            return (uint)((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]);
         }
 
         public override string ToString()

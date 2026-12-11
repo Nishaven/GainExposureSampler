@@ -35,6 +35,10 @@ namespace GainExposureSampler.Core
             public string LogDirectory;
             /// <summary>默认采样图片目录（DataRoot\采样图片）</summary>
             public string ImageDirectory;
+            /// <summary>VIDI 识别结果输出目录（DataRoot\识别结果）</summary>
+            public string RecognitionDirectory;
+            /// <summary>VIDI 模型目录（DataRoot\VIDI模型）：放入 .vrws 即可在识别窗口下拉中选择</summary>
+            public string VidiModelDirectory;
             /// <summary>资料根目录来源说明（用于日志与界面提示）</summary>
             public string DataRootSource;
         }
@@ -49,6 +53,14 @@ namespace GainExposureSampler.Core
         {
             EnsureDir(Info.ConfigDirectory);
             EnsureDir(Info.LogDirectory);
+        }
+
+        /// <summary>确保 VIDI 相关目录存在（识别结果、模型），并返回识别结果目录</summary>
+        public static string EnsureRecognitionDirectories()
+        {
+            EnsureDir(Info.VidiModelDirectory);
+            EnsureDir(Info.RecognitionDirectory);
+            return Info.RecognitionDirectory;
         }
 
         static void EnsureDir(string dir)
@@ -108,6 +120,8 @@ namespace GainExposureSampler.Core
             info.ConfigDirectory = Path.Combine(dataRoot, "Configurations");
             info.LogDirectory = Path.Combine(dataRoot, "Log");
             info.ImageDirectory = Path.Combine(dataRoot, "采样图片");
+            info.RecognitionDirectory = Path.Combine(dataRoot, "识别结果");
+            info.VidiModelDirectory = Path.Combine(dataRoot, "VIDI模型");
             EnsureDir(info.ConfigDirectory);
             EnsureDir(info.LogDirectory);
             return info;
