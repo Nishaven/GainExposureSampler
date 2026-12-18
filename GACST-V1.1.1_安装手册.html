@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GACST-V1.1.1 增益曝光采样工具 · 离线安装手册</title>
+<style>
+  :root {
+    --c-bg: #f6f7f9;
+    --c-card: #ffffff;
+    --c-ink: #1f2733;
+    --c-sub: #5a6472;
+    --c-brand: #1f4e79;
+    --c-accent: #2e75b6;
+    --c-line: #e3e7ec;
+    --c-warn: #b45309;
+    --c-ok: #15803d;
+    --c-code-bg: #0f172a;
+    --c-code: #e2e8f0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Microsoft YaHei", "Segoe UI", "PingFang SC", sans-serif;
+    color: var(--c-ink);
+    background: var(--c-bg);
+    line-height: 1.75;
+    font-size: 15px;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 40px 24px 80px; }
+  header.hero {
+    background: linear-gradient(135deg, #1f4e79 0%, #2e75b6 100%);
+    color: #fff;
+    border-radius: 14px;
+    padding: 36px 34px;
+    margin-bottom: 28px;
+  }
+  header.hero h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: .5px; }
+  header.hero .ver { display: inline-block; background: rgba(255,255,255,.18); padding: 2px 12px; border-radius: 999px; font-size: 14px; }
+  header.hero p { margin: 14px 0 0; opacity: .9; font-size: 14px; }
+  .card { background: var(--c-card); border: 1px solid var(--c-line); border-radius: 12px; padding: 26px 28px; margin-bottom: 20px; }
+  h2 { font-size: 19px; margin: 0 0 16px; color: var(--c-brand); border-left: 4px solid var(--c-accent); padding-left: 12px; }
+  h3 { font-size: 16px; margin: 20px 0 10px; color: #33415a; }
+  p { margin: 8px 0; }
+  ul, ol { margin: 8px 0; padding-left: 24px; }
+  li { margin: 5px 0; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 4px; margin-left: 6px; vertical-align: middle; }
+  .tag.req { background: #fef3c7; color: #92400e; }
+  .tag.opt { background: #e0f2fe; color: #075985; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+  th, td { border: 1px solid var(--c-line); padding: 9px 12px; text-align: left; vertical-align: top; }
+  th { background: #eef3f8; color: #33415a; font-weight: 600; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .code {
+    background: var(--c-code-bg); color: var(--c-code);
+    border-radius: 8px; padding: 14px 16px; font-family: "Consolas", "Menlo", monospace;
+    font-size: 13px; overflow-x: auto; white-space: pre; line-height: 1.6; margin: 10px 0;
+  }
+  .note { background: #fff8e6; border-left: 4px solid #eab308; padding: 12px 16px; border-radius: 6px; margin: 12px 0; }
+  .warn { background: #fef2f2; border-left: 4px solid #dc2626; padding: 12px 16px; border-radius: 6px; margin: 12px 0; }
+  .ok { background: #f0fdf4; border-left: 4px solid #16a34a; padding: 12px 16px; border-radius: 6px; margin: 12px 0; }
+  .path { font-family: "Consolas", monospace; background: #eef2f6; padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+  .toc a { color: var(--c-accent); text-decoration: none; background: #eef4fb; padding: 6px 14px; border-radius: 999px; font-size: 13px; }
+  .toc a:hover { background: #dbe9f7; }
+  footer { text-align: center; color: #98a2b3; font-size: 12px; margin-top: 30px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <h1>增益曝光采样工具 <span class="ver">GACST-V1.1.1</span></h1>
+  <p>海康工业相机曝光/增益步进采样 · VIDI 模型 VIN 码批量识别与校验</p>
+  <p>本手册适用于<span style="font-weight:600;">离线环境（无互联网）</span>部署，解压即可运行。</p>
+</header>
+
+<div class="toc">
+  <a href="#overview">1. 软件简介</a>
+  <a href="#require">2. 系统要求</a>
+  <a href="#structure">3. 目录结构</a>
+  <a href="#deploy">4. 部署步骤</a>
+  <a href="#thirdparty">5. 第三方依赖</a>
+  <a href="#config">6. 首次运行配置</a>
+  <a href="#faq">7. 常见问题</a>
+</div>
+
+<!-- 1 -->
+<div class="card" id="overview">
+  <h2>1. 软件简介</h2>
+  <p>本软件用于工业相机的<b>曝光/增益步进采样</b>与 <b>VIDI（Cognex VisionPro Deep Learning）模型批量读码（VIN 码）</b>，包含以下功能区：</p>
+  <ul>
+    <li><b>曝光增益步进采样</b>：按曝光/增益上下限与步进组合，自动批量采图并命名落盘。</li>
+    <li><b>持续软触发</b>：循环软触发采帧并实时预览（不存图）。</li>
+    <li><b>基础系统参数</b>：默认存图路径、JPEG 质量、图像通道、存图格式等。</li>
+    <li><b>VIDI 识别</b>：对图片批量读 VIN 码，校验正确性，输出三表 xlsx 结果，支持 NG 图片收集。</li>
+  </ul>
+</div>
+
+<!-- 2 -->
+<div class="card" id="require">
+  <h2>2. 系统要求</h2>
+  <table>
+    <tr><th style="width:220px;">项目</th><th>要求</th></tr>
+    <tr><td>操作系统</td><td>Windows 10 / 11（64 位）</td></tr>
+    <tr><td>.NET 运行时</td><td>.NET Framework 4.8 <span class="tag req">必需</span>（Win10/11 通常已预装）</td></tr>
+    <tr><td>GPU（VIDI 识别）</td><td>NVIDIA 显卡 + 驱动 <span class="tag req">识别功能必需</span>（ViDi 已随包携带 CUDA 11.0 / cuDNN 8.0）</td></tr>
+    <tr><td>相机 SDK</td><td>海康 MVS SDK <span class="tag req">采样功能必需</span>（见第 5 节）</td></tr>
+    <tr><td>ViDi 许可</td><td>CodeMeter 加密锁 + 运行时 <span class="tag req">识别功能必需</span>（见第 5 节）</td></tr>
+    <tr><td>磁盘空间</td><td>解压后约 3.2 GB（含 ViDi 运行时 2.94 GB + 模型 59 MB）</td></tr>
+  </table>
+</div>
+
+<!-- 3 -->
+<div class="card" id="structure">
+  <h2>3. 目录结构</h2>
+  <p>解压后目录结构如下：</p>
+  <div class="code">GACST-V1.1.1\
+├── GainExposureSampler.exe      # 主程序（单文件，已内嵌 .NET 依赖）
+├── 安装手册.html                  # 本手册
+├── ViDi\                         # VIDI 托管程序集（ViDi.NET.*.dll + WibuCmNET.dll）
+├── bin\                          # VIDI 原生运行库（vidi_61.dll + CUDA/cuDNN/MKL，2.94 GB）
+└── 运行资料\
+    ├── Configurations\           # 配置（已清理机器特定路径，开箱即用）
+    ├── VIDI模型\                 # VINCodeCamera4.vrws 识别模型（59 MB）
+    ├── 证书\                     # 代码签名证书
+    ├── 采样图片\                  # 默认存图目录（空）
+    ├── 识别结果\                  # 识别结果输出（空）
+    └── Log\                      # 运行日志（空）</div>
+  <div class="note">「ViDi\」与「bin\」为程序自动探测路径，<b>请保持与 exe 同级的相对位置不变</b>，否则 VIDI 识别将无法定位运行库。</div>
+</div>
+
+<!-- 4 -->
+<div class="card" id="deploy">
+  <h2>4. 部署步骤</h2>
+  <ol>
+    <li>将 <span class="path">GACST-V1.1.1.zip</span> 完整解压到目标机器（建议路径不含中文或空格，例如 <span class="path">D:\GACST</span>）。</li>
+    <li>确认目标机器已安装 <b>.NET Framework 4.8</b>（Win10/11 自带；若缺失，需通过离线安装包补齐，见第 5 节）。</li>
+    <li>安装<b>海康 MVS SDK</b>（相机采样功能需要，见第 5 节）。</li>
+    <li>安装 <b>CodeMeter Runtime</b> 并插入 ViDi 加密锁（VIDI 识别功能需要，见第 5 节）。</li>
+    <li>双击 <span class="path">GainExposureSampler.exe</span> 启动程序。</li>
+  </ol>
+  <div class="ok">完成以上步骤后，采样与 VIDI 识别功能即可在离线环境正常使用，无需联网下载任何依赖。</div>
+</div>
+
+<!-- 5 -->
+<div class="card" id="thirdparty">
+  <h2>5. 第三方依赖（需自行安装）</h2>
+  <p>以下为程序运行所依赖的第三方运行时/SDK，<b>因涉及驱动安装、服务注册或硬件加密锁，无法随压缩包复制</b>，需在目标机器离线安装：</p>
+
+  <h3>5.1 海康 MVS SDK（相机采样）</h3>
+  <table>
+    <tr><th style="width:180px;">项</th><th>说明</th></tr>
+    <tr><td>用途</td><td>提供相机枚举、取流、参数下发所需的原生库 <span class="path">MvCameraControl.dll</span></td></tr>
+    <tr><td>获取</td><td>海康机器人官网下载对应版本 MVS 客户端/SDK 离线安装包</td></tr>
+    <tr><td>安装</td><td>运行安装包，默认安装到 <span class="path">C:\Program Files (x86)\MVS</span></td></tr>
+    <tr><td>验证</td><td>插入相机后，设备管理器出现海康相机设备，程序「打开相机」能枚举到设备</td></tr>
+  </table>
+
+  <h3>5.2 CodeMeter Runtime + ViDi 许可（VIDI 识别）</h3>
+  <table>
+    <tr><th style="width:180px;">项</th><th>说明</th></tr>
+    <tr><td>用途</td><td>ViDi 推理引擎的许可校验（加密锁），缺失时识别报 <span class="path">UnauthorizedAccessException</span></td></tr>
+    <tr><td>获取</td><td>WIBU-SYSTEMS CodeMeter Runtime 离线安装包（与 ViDi 2.1 匹配的版本）</td></tr>
+    <tr><td>安装</td><td>运行安装包，安装 CodeMeter 服务（<span class="path">CodeMeter.exe</span> 服务）</td></tr>
+    <tr><td>加密锁</td><td>插入含 <span class="path">ViDi.Generic</span> 许可的 CodeMeter 加密锁</td></tr>
+    <tr><td>验证</td><td>CodeMeter 控制中心（<span class="path">CodeMeterCC.exe</span>）能识别加密锁并显示 ViDi 许可</td></tr>
+  </table>
+
+  <h3>5.3 NVIDIA 显卡驱动（VIDI GPU 推理）</h3>
+  <table>
+    <tr><th style="width:180px;">项</th><th>说明</th></tr>
+    <tr><td>用途</td><td>ViDi 默认走 GPU 推理，需 NVIDIA 显卡及匹配驱动</td></tr>
+    <tr><td>说明</td><td>CUDA 11.0 / cuDNN 8.0 已随包携带于 <span class="path">bin\</span>，只需显卡驱动支持</td></tr>
+  </table>
+
+  <h3>5.4 .NET Framework 4.8（如缺失）</h3>
+  <p>Win10 1903 及以上、Win11 均已内置 .NET Framework 4.8，一般无需额外安装。若为精简系统，请从微软官网下载 <b>.NET Framework 4.8 离线安装包</b>补齐。</p>
+</div>
+
+<!-- 6 -->
+<div class="card" id="config">
+  <h2>6. 首次运行配置</h2>
+  <h3>6.1 打开相机</h3>
+  <ol>
+    <li>启动程序，在「① 相机」区点击「刷新相机」，列表出现相机后点「打开相机」。</li>
+    <li>「② 曝光增益步进采样」页顶部会自动显示该相机的曝光/增益允许范围。</li>
+  </ol>
+
+  <h3>6.2 VIDI 识别</h3>
+  <ol>
+    <li>切到「② VIDI 识别」页，点击「打开 VIDI 识别」。</li>
+    <li>在识别窗口顶部「模型」下拉选择 <span class="path">VINCodeCamera4</span>（已随包放入 <span class="path">运行资料\VIDI模型\</span>）。</li>
+    <li>「文件夹」下拉选择待识别的图片目录，点「开始识别」。</li>
+  </ol>
+
+  <h3>6.3 自定义存图路径</h3>
+  <p>在「② 曝光增益步进采样」页底部可填写「自定义存图路径」；留空则使用默认路径 <span class="path">运行资料\采样图片</span>。</p>
+</div>
+
+<!-- 7 -->
+<div class="card" id="faq">
+  <h2>7. 常见问题（FAQ）</h2>
+  <h3>Q1：启动后「打开相机」无设备？</h3>
+  <p>未安装海康 MVS SDK 或相机未正确连接。请先安装 MVS SDK，并确认相机已上电、网卡已配置（GigE 相机需与相机同网段）。</p>
+
+  <h3>Q2：VIDI 识别报 <span class="path">UnauthorizedAccessException</span> / 找不到 ViDi 运行库？</h3>
+  <p>① 确认 <span class="path">ViDi\</span> 与 <span class="path">bin\</span> 目录与 exe 同级且未被移动；② 确认已安装 CodeMeter Runtime 并插入含 ViDi 许可的加密锁。</p>
+
+  <h3>Q3：VIDI 识别报 <span class="path">Failed to create texture object</span>？</h3>
+  <p>GPU/CUDA 环境冲突。请确认仅使用本包携带的 CUDA/cuDNN（勿在系统 PATH 中额外安装更高版本 CUDA 工具包）。</p>
+
+  <h3>Q4：如何更换识别模型？</h3>
+  <p>将新的 <span class="path">.vrws</span> 模型放入 <span class="path">运行资料\VIDI模型\</span>，在识别窗口「模型」下拉中重新选择即可。</p>
+
+  <h3>Q5：结果文件保存在哪里？</h3>
+  <p>识别结果 xlsx 输出到 <span class="path">运行资料\识别结果\</span>；NG 图片收集到 <span class="path">运行资料\NG图片收集\</span>（首次收集时自动创建）。</p>
+</div>
+
+<footer>GACST-V1.1.1 · 增益曝光采样工具 · 离线安装手册 · 生成于 2026-12-11</footer>
+
+</div>
+</body>
+</html>
